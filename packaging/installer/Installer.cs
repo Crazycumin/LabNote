@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -43,7 +44,30 @@ namespace LabNoteSetup
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (IsElevated())
+            {
+                DialogResult r = MessageBox.Show(
+                    "检测到安装程序以管理员身份运行。\n\n" +
+                    "LabNote 安装到当前用户目录，不需要管理员权限；管理员运行会让浏览器继承管理员令牌，" +
+                    "可能出现“Edge 现有实例以提升的权限运行”的提示。\n\n" +
+                    "建议退出后，直接双击安装包运行。仍要继续吗？",
+                    "LabNote 安装程序", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (r != DialogResult.Yes) return;
+            }
             Application.Run(new SetupForm(dir, noLaunch));
+        }
+
+        static bool IsElevated()
+        {
+            try
+            {
+                using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+                {
+                    WindowsPrincipal p = new WindowsPrincipal(id);
+                    return p.IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch { return false; }
         }
     }
 
@@ -132,12 +156,30 @@ namespace LabNoteSetup
             string exe = Path.Combine(dest, "LabNote.exe");
             if (!File.Exists(exe)) exe = Path.Combine(dest, "start-labnote.bat");
             if (!File.Exists(exe)) throw new FileNotFoundException("找不到 LabNote 启动器", exe);
-            Process.Start(new ProcessStartInfo
+            bool elevated = false;
+            try
             {
-                FileName = exe,
-                WorkingDirectory = dest,
-                UseShellExecute = true
-            });
+                using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+                    elevated = new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+            }
+            catch { }
+            if (elevated)
+            {
+                // 用普通权限的 Explorer 启动，避免服务/浏览器继承管理员令牌
+                Process.Start(new ProcessStartInfo("explorer.exe", "\"" + exe + "\"")
+                {
+                    UseShellExecute = true
+                });
+            }
+            else
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = exe,
+                    WorkingDirectory = dest,
+                    UseShellExecute = true
+                });
+            }
         }
     }
 

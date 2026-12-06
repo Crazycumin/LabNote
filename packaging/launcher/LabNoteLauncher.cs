@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -174,12 +175,40 @@ namespace LabNoteLauncher
 
         void OpenBrowser()
         {
-            try { Process.Start(BaseUrl + "/"); }
+            try
+            {
+                // 如果用户以管理员身份运行 LabNote，直接启动浏览器会带出“Edge 现有实例权限不一致”的提示；
+                // 交给普通权限的 Explorer 打开，避免浏览器继承管理员令牌。
+                if (IsElevated())
+                {
+                    Process.Start(new ProcessStartInfo("explorer.exe", "\"" + BaseUrl + "/\"")
+                    {
+                        UseShellExecute = true
+                    });
+                }
+                else
+                {
+                    Process.Start(BaseUrl + "/");
+                }
+            }
             catch (Exception ex)
             {
                 MessageBox.Show("浏览器打开失败，请手动访问 " + BaseUrl + "\n" + ex.Message,
                     "LabNote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        static bool IsElevated()
+        {
+            try
+            {
+                using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+                {
+                    WindowsPrincipal p = new WindowsPrincipal(id);
+                    return p.IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch { return false; }
         }
 
         void CreateTray()
