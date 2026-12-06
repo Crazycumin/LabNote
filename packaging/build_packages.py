@@ -94,6 +94,9 @@ def build_windows():
                 lines.append(".")
             open(p, "w", encoding="utf-8", newline="\n").write("\n".join(lines) + "\n")
     write_text(os.path.join(portable, "start-labnote.bat"), WINDOWS_START, "gbk")
+    icon_src = os.path.join(ROOT, "packaging", "installer", "labnote.ico")
+    if os.path.exists(icon_src):
+        shutil.copy2(icon_src, os.path.join(portable, "labnote.ico"))
     write_text(os.path.join(portable, "demo-labnote.bat"), """@echo off
 chcp 65001 >nul
 cd /d "%~dp0"
@@ -124,6 +127,8 @@ if errorlevel 1 pause
     cover = os.path.join(installer_dir, "cover.png")
     if not os.path.exists(cover):
         sh('%s "%s"' % (sys.executable, os.path.join(installer_dir, "make_cover.py")))
+    if not os.path.exists(os.path.join(installer_dir, "labnote.ico")):
+        sh('%s "%s"' % (sys.executable, os.path.join(installer_dir, "make_icon.py")))
     payload_zip = os.path.join(installer_dir, "payload.zip")
     if os.path.exists(payload_zip):
         os.remove(payload_zip)
@@ -136,6 +141,7 @@ if errorlevel 1 pause
         csc, "/nologo", "/codepage:65001", "/target:winexe", "/out:" + final,
         "/resource:%s,payload.zip" % payload_zip,
         "/resource:%s,cover.png" % cover,
+        "/resource:%s,labnote.ico" % os.path.join(installer_dir, "labnote.ico"),
         "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
         "/r:System.IO.Compression.FileSystem.dll", "/r:System.IO.Compression.dll",
         os.path.join(installer_dir, "Installer.cs"),

@@ -100,15 +100,17 @@ namespace LabNoteSetup
             try
             {
                 string bat = Path.Combine(dest, "start-labnote.bat");
+                string icon = Path.Combine(dest, "labnote.ico");
                 string ps = "$ws=New-Object -ComObject WScript.Shell; " +
                     "$p='" + bat.Replace("'", "''") + "'; " +
+                    "$i='" + icon.Replace("'", "''") + "'; " +
                     "$d=[IO.Path]::GetDirectoryName($p); " +
                     "$s=$ws.CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'),'LabNote.lnk')); " +
-                    "$s.TargetPath=$p; $s.WorkingDirectory=$d; $s.Description='LabNote 本地实验工作台'; $s.Save(); " +
+                    "$s.TargetPath=$p; $s.WorkingDirectory=$d; $s.IconLocation=$i; $s.Description='LabNote 本地实验工作台'; $s.Save(); " +
                     "$m=[IO.Path]::Combine([Environment]::GetFolderPath('Programs'),'LabNote'); " +
                     "[IO.Directory]::CreateDirectory($m) | Out-Null; " +
                     "$s2=$ws.CreateShortcut([IO.Path]::Combine($m,'LabNote.lnk')); " +
-                    "$s2.TargetPath=$p; $s2.WorkingDirectory=$d; $s2.Description='LabNote 本地实验工作台'; $s2.Save()";
+                    "$s2.TargetPath=$p; $s2.WorkingDirectory=$d; $s2.IconLocation=$i; $s2.Description='LabNote 本地实验工作台'; $s2.Save()";
                 ProcessStartInfo psi = new ProcessStartInfo("powershell.exe",
                     "-NoProfile -ExecutionPolicy Bypass -Command \"" + ps.Replace("\"", "\\\"") + "\"");
                 psi.UseShellExecute = false;
@@ -158,6 +160,7 @@ namespace LabNoteSetup
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.White;
             Font = new Font("Microsoft YaHei UI", 9F);
+            Icon = LoadIcon("labnote.ico");
 
             PictureBox cover = new PictureBox();
             cover.Image = LoadImage("cover.png");
@@ -253,6 +256,18 @@ namespace LabNoteSetup
                     if (n.EndsWith(name, StringComparison.OrdinalIgnoreCase)) { s = asm.GetManifestResourceStream(n); break; }
             }
             return s == null ? null : Image.FromStream(s);
+        }
+
+        static Icon LoadIcon(string name)
+        {
+            Assembly asm = Assembly.GetExecutingAssembly();
+            Stream s = asm.GetManifestResourceStream(name);
+            if (s == null)
+            {
+                foreach (string n in asm.GetManifestResourceNames())
+                    if (n.EndsWith(name, StringComparison.OrdinalIgnoreCase)) { s = asm.GetManifestResourceStream(n); break; }
+            }
+            return s == null ? null : new Icon(s);
         }
 
         void StartInstall()
