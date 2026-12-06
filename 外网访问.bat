@@ -1,25 +1,25 @@
 @echo off
-chcp 65001 >nul
+chcp 936 >nul
 cd /d "%~dp0"
-title LabNote Â· å¤–ç½‘è®¿é—®
+title LabNote ¡¤ ÍâÍø·ÃÎÊ
 
 echo.
 echo ================================================
-echo   LabNote Â· ä¸´æ—¶å¤–ç½‘åœ°å€
+echo   LabNote ¡¤ ÁÙÊ±ÍâÍøµØÖ·
 echo ================================================
 echo.
 
-rem 1) æœåŠ¡åœ¨è·‘å—ï¼Ÿ
+rem 1) ·şÎñÔÚÅÜÂğ£¿
 netstat -ano | findstr /C:":8765 " | findstr /C:"LISTENING" >nul
 if errorlevel 1 (
-  echo [æç¤º] 8765 ç«¯å£æ²¡åœ¨ç›‘å¬ï¼Œå…ˆæŠŠ run.bat æ‰“å¼€ä¸€ä¸ªçª—å£è·‘èµ·æ¥ã€‚
-  echo        ç„¶åé‡æ–°åŒå‡»æœ¬æ–‡ä»¶ã€‚
+  echo [ÌáÊ¾] 8765 ¶Ë¿ÚÃ»ÔÚ¼àÌı£¬ÏÈ°Ñ run.bat£¨ÕıÊ½£©»ò ÑİÊ¾Ä£Ê½.bat£¨ÑİÊ¾£©´ò¿ªÒ»¸ö´°¿ÚÅÜÆğÀ´¡£
+  echo        È»ºóÖØĞÂË«»÷±¾ÎÄ¼ş¡£
   echo.
   pause
   exit /b 1
 )
 
-rem 2) æ‰¾ cloudflaredï¼šå…ˆç”¨å½“å‰ç›®å½•ï¼Œå†æ‰¾ .run\bin
+rem 2) ÕÒ cloudflared£ºÏÈÓÃµ±Ç°Ä¿Â¼£¬ÔÙÕÒ .run\bin
 set "CF=cloudflared.exe"
 if exist "%CF%" goto run
 if exist ".run\bin\cloudflared.exe" (
@@ -27,24 +27,24 @@ if exist ".run\bin\cloudflared.exe" (
   goto run
 )
 
-echo [é¦–æ¬¡è¿è¡Œ] æ­£åœ¨ä¸‹è½½ cloudflaredï¼ˆçº¦ 53 MBï¼Œåªéœ€ä¸€æ¬¡ï¼‰...
+echo [Ê×´ÎÔËĞĞ] ÕıÔÚÏÂÔØ cloudflared£¨Ô¼ 53 MB£¬Ö»ĞèÒ»´Î£©...
 powershell -NoProfile -Command "Invoke-WebRequest 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe' -OutFile 'cloudflared.exe' -UseBasicParsing"
 if not exist "cloudflared.exe" (
-  echo ä¸‹è½½å¤±è´¥ã€‚å¯ä»¥æ‰‹åŠ¨ä¸‹è½½åæ”¾åˆ°æœ¬ç›®å½•ï¼Œæˆ–æ”¹ç”¨æ–‡æ¡£é‡Œçš„ SSH å¤‡ç”¨æ–¹æ¡ˆã€‚
+  echo ÏÂÔØÊ§°Ü¡£¿ÉÒÔÊÖ¶¯ÏÂÔØºó·Åµ½±¾Ä¿Â¼£¬»ò¸ÄÓÃÎÄµµÀïµÄ SSH ±¸ÓÃ·½°¸¡£
   pause
   exit /b 1
 )
 set "CF=cloudflared.exe"
 
 :run
-echo æ­£åœ¨å»ºç«‹éš§é“ï¼Œç­‰å‡ ç§’...
+echo ÕıÔÚ½¨Á¢ËíµÀ£¬µÈ¼¸Ãë...
 echo.
-echo å‡ºç° https://xxxxx.trycloudflare.com å°±æ˜¯ä½ çš„å…¬ç½‘åœ°å€ï¼š
-echo   - æ‰‹æœºç”¨ 4G/5G æ‰“å¼€å®ƒå°±èƒ½ç™»å½•
-echo   - æ¯æ¬¡é‡å¼€åœ°å€éƒ½ä¼šå˜
-echo   - å…³æ‰è¿™ä¸ªçª—å£ = å¤–ç½‘ç«‹å³ä¸‹çº¿ï¼ˆæœ¬æœºå±€åŸŸç½‘ä¸å—å½±å“ï¼‰
+echo ³öÏÖ https://xxxxx.trycloudflare.com ¾ÍÊÇÄãµÄ¹«ÍøµØÖ·£º
+echo   - ÊÖ»úÓÃ 4G/5G ´ò¿ªËü¾ÍÄÜµÇÂ¼
+echo   - Ã¿´ÎÖØ¿ªµØÖ·¶¼»á±ä
+echo   - ¹ØµôÕâ¸ö´°¿Ú = ÍâÍøÁ¢¼´ÏÂÏß£¨±¾»ú¾ÖÓòÍø²»ÊÜÓ°Ïì£©
 echo.
 "%CF%" tunnel --url http://127.0.0.1:8765 --no-autoupdate
 echo.
-echo éš§é“å·²å…³é—­ã€‚
+echo ËíµÀÒÑ¹Ø±Õ¡£
 pause
