@@ -68,6 +68,8 @@ _SECRET_PREFIX = "dpapi:"
 _SECRET_WARNED = False
 DEBUG_CODES = os.environ.get("LABNOTE_DEBUG_CODES") == "1"
 PRIVACY_VERSION = "2026-12-06"
+APP_VERSION = "0.8.0"
+UPDATE_INFO_URL = "https://raw.githubusercontent.com/Crazycumin/LabNote/main/version.json"
 
 
 def _secret_warn(msg):
@@ -246,6 +248,9 @@ CREATE TABLE IF NOT EXISTS users(
   pwd_hash TEXT NOT NULL,
   salt     TEXT NOT NULL,
   active   INTEGER NOT NULL DEFAULT 1,
+  is_owner INTEGER NOT NULL DEFAULT 0,
+  email    TEXT DEFAULT '',
+  email_verified_at TEXT DEFAULT '',
   consent_version TEXT DEFAULT '',
   consent_at      TEXT DEFAULT '',
   created  TEXT DEFAULT (datetime('now','localtime'))
@@ -376,6 +381,38 @@ def code_hash(email, code):
     return hashlib.sha256(("labnote:%s:%s" % (email.lower(), code)).encode("utf-8")).hexdigest()
 
 
+def save_account_code(con, email, purpose, user_id=0, ip=""):
+    """生成并保存“账号类”验证码（邮箱验证/找回密码），返回 6 位明文。"""
+    code = "%06d" % secrets.randbelow(1000000)
+    exp = (datetime.now() + timedelta(minutes=CODE_TTL_MIN)).strftime("%Y-%m-%d %H:%M:%S")
+    run(con, "INSERT INTO account_codes(email,purpose,user_id,code_hash,expires,tries,sent_at,ip) "
+             "VALUES(?,?,?,?,?,0,?,?) "
+             "ON CONFLICT(email,purpose) DO UPDATE SET user_id=excluded.user_id,"
+             " code_hash=excluded.code_hash, expires=excluded.expires, tries=0,"
+             " sent_at=excluded.sent_at, ip=excluded.ip",
+        (normalize_email(email), purpose, int(user_id or 0), code_hash(email, code), exp,
+         now_str(), ip or ""))
+    return code
+
+
+def check_account_code(con, email, purpose, code, consume=False):
+    """返回 (ok, error)。consume=True 时成功后删除验证码。"""
+    email = normalize_email(email)
+    row = one(con, "SELECT * FROM account_codes WHERE email=? AND purpose=?", (email, purpose))
+    if not row or (row["expires"] or "") < now_str():
+        return False, "验证码已过期，请重新获取"
+    if int(row["tries"] or 0) >= CODE_MAX_TRIES:
+        run(con, "DELETE FROM account_codes WHERE email=? AND purpose=?", (email, purpose))
+        return False, "验证码错误次数过多，请重新获取"
+    if not hmac.compare_digest(row["code_hash"], code_hash(email, code)):
+        run(con, "UPDATE account_codes SET tries=tries+1 WHERE email=? AND purpose=?", (email, purpose))
+        left = CODE_MAX_TRIES - int(row["tries"] or 0) - 1
+        return False, "验证码不正确，还可尝试 %d 次" % max(left, 0)
+    if consume:
+        run(con, "DELETE FROM account_codes WHERE email=? AND purpose=?", (email, purpose))
+    return True, ""
+
+
 def send_mail(cfg, to, subject, body):
     """用配置的 SMTP 发一封纯文本邮件。没配置就抛异常，由调用方走调试模式。"""
     host = (cfg.get("smtp_host") or "").strip()
@@ -420,12 +457,19 @@ def read_pwd(prompt):
         return getpass.getpass(prompt)
     return input(prompt)
 
+def normalize_email(s):
+    return (s or "").strip().lower()
+
+
 def create_user(con, username, name, password, role="student", active=1,
-                consent_version="", consent_at=""):
+                consent_version="", consent_at="", email="", email_verified_at="",
+                is_owner=0):
     salt, h = make_password(password)
     return insert(con, "INSERT INTO users(username,name,role,pwd_hash,salt,active,"
-                       "consent_version,consent_at) VALUES(?,?,?,?,?,?,?,?)",
-                  (username, name, role, h, salt, active, consent_version, consent_at))
+                       "consent_version,consent_at,email,email_verified_at,is_owner) "
+                       "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                  (username, name, role, h, salt, active, consent_version, consent_at,
+                   normalize_email(email), email_verified_at or "", 1 if is_owner else 0))
 
 def check_consent(b):
     if b.get("consent") is not True:
@@ -437,6 +481,28 @@ def check_consent(b):
 def user_by_name(con, username):
     return one(con, "SELECT * FROM users WHERE username=?", (username,))
 
+
+def user_by_login(con, identifier):
+    """登录/查重用：邮箱优先（不区分大小写），其次旧登录名。"""
+    ident = (identifier or "").strip()
+    if not ident:
+        return None
+    u = one(con, "SELECT * FROM users WHERE email<>'' AND email=? COLLATE NOCASE",
+            (normalize_email(ident),))
+    return u or user_by_name(con, ident)
+
+
+def user_by_email(con, email):
+    email = normalize_email(email)
+    if not email:
+        return None
+    return one(con, "SELECT * FROM users WHERE email<>'' AND email=? COLLATE NOCASE", (email,))
+
+
+def email_taken(con, email, except_user_id=0):
+    u = user_by_email(con, email)
+    return bool(u and int(u["id"]) != int(except_user_id or 0))
+
 def check_pwd(user, pwd):
     try:
         return hmac.compare_digest(hash_pwd(pwd, user["salt"] or ""), user["pwd_hash"] or "")
@@ -445,7 +511,10 @@ def check_pwd(user, pwd):
 
 def public_user(u):
     out = {"id": u["id"], "username": u["username"], "name": u["name"], "role": u["role"],
-           "lab_id": (u["lab_id"] if "lab_id" in u.keys() else 0) or 0}
+           "lab_id": (u["lab_id"] if "lab_id" in u.keys() else 0) or 0,
+           "email": (u["email"] if "email" in u.keys() else "") or "",
+           "email_verified": bool((u["email_verified_at"] if "email_verified_at" in u.keys() else "") or ""),
+           "is_owner": bool((u["is_owner"] if "is_owner" in u.keys() else 0) or 0)}
     return out
 
 def create_session(con, user_id):
@@ -1351,15 +1420,21 @@ def seed(con):
           ("计算吸血量并记录", {"指标": "mg/只"})], category="吸血量测定")
     return pid
 
-def upsert_demo_user(con, username, name, password, role):
-    u = user_by_name(con, username)
+def upsert_demo_user(con, username, name, password, role, email=""):
+    u = user_by_name(con, username) or user_by_email(con, email)
     salt, h = make_password(password)
+    email = normalize_email(email)
     if u:
-        run(con, "UPDATE users SET name=?, role=?, pwd_hash=?, salt=?, active=1 WHERE id=?",
-            (name, role, h, salt, u["id"]))
+        run(con, "UPDATE users SET username=?, name=?, role=?, pwd_hash=?, salt=?, active=1,"
+                 " email=?, email_verified_at=? WHERE id=?",
+            (username, name, role, h, salt, email, now_str(), u["id"]))
+        if role == "pi" and not one(con, "SELECT id FROM users WHERE is_owner=1"):
+            run(con, "UPDATE users SET is_owner=1 WHERE id=?", (u["id"],))
         run(con, "DELETE FROM sessions WHERE user_id=?", (u["id"],))
         return u["id"]
-    return create_user(con, username, name, password, role)
+    return create_user(con, username, name, password, role, email=email,
+                       email_verified_at=now_str(),
+                       is_owner=1 if role == "pi" and not one(con, "SELECT id FROM users WHERE is_owner=1") else 0)
 
 def wipe_data(con):
     """清空业务数据，保留账号 / 会话 / 邀请。照片文件也一起清掉。"""
@@ -1385,9 +1460,9 @@ def seed_demo(con):
     wipe_data(con)
     # 旧版演示账号（pi / zhangsan / lisi）不属于真实数据，升级后一并清掉，避免演示库里混着两套账号
     run(con, "DELETE FROM users WHERE username IN ('pi','zhangsan','lisi')")
-    pi_id = upsert_demo_user(con, "demo-pi", "示例导师", "labnote", "pi")
-    zs_id = upsert_demo_user(con, "demo-stu1", "学生甲", "labnote", "student")
-    ls_id = upsert_demo_user(con, "demo-stu2", "学生乙", "labnote", "student")
+    pi_id = upsert_demo_user(con, "demo-pi", "示例导师", "labnote", "pi", "demo-pi@example.com")
+    zs_id = upsert_demo_user(con, "demo-stu1", "学生甲", "labnote", "student", "demo-stu1@example.com")
+    ls_id = upsert_demo_user(con, "demo-stu2", "学生乙", "labnote", "student", "demo-stu2@example.com")
     lid = ensure_pi_lab(con, pi_id, "示例课题组")
     run(con, "UPDATE users SET lab_id=? WHERE id IN (?,?,?)", (lid, pi_id, zs_id, ls_id))
 
@@ -1570,6 +1645,29 @@ def migrate(con):
         if name not in ucols:
             con.execute(f"ALTER TABLE users ADD COLUMN {name} TEXT DEFAULT ''")
             added.append("users." + name)
+    for name in ("email", "email_verified_at"):
+        if name not in ucols:
+            con.execute(f"ALTER TABLE users ADD COLUMN {name} TEXT DEFAULT ''")
+            added.append("users." + name)
+    if "is_owner" not in ucols:
+        con.execute("ALTER TABLE users ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0")
+        added.append("users.is_owner")
+    if not one(con, "SELECT id FROM users WHERE is_owner=1 LIMIT 1"):
+        # 旧库/演示库：最早创建的账号视为部署者，可配置服务器级发件邮箱
+        first = one(con, "SELECT id FROM users ORDER BY id LIMIT 1")
+        if first:
+            run(con, "UPDATE users SET is_owner=1 WHERE id=?", (first["id"],))
+    # 老版本“邮箱注册”的账号是 username=email，回填为已验证邮箱
+    for r in rows(con, "SELECT id,username,created,email FROM users"):
+        cur = (r["username"] or "").strip().lower()
+        if not r["email"] and EMAIL_RE.match(cur):
+            run(con, "UPDATE users SET email=?, email_verified_at=? WHERE id=?",
+                (cur, r["created"] or now_str(), r["id"]))
+    try:
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email "
+                    "ON users(email COLLATE NOCASE) WHERE email<>'' AND email IS NOT NULL")
+    except sqlite3.IntegrityError:
+        print("  ! 存在重复邮箱，暂未建立唯一索引，请运行数据检查")
     mcols = {r["name"] for r in con.execute("PRAGMA table_info(manuals)").fetchall()}
     for name in ("ai_json", "ai_at", "tr_json", "tr_at"):
         if name not in mcols:
@@ -1607,6 +1705,17 @@ def migrate(con):
             tries     INTEGER DEFAULT 0,
             sent_at   TEXT NOT NULL,
             ip        TEXT DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS account_codes(
+            email     TEXT NOT NULL,
+            purpose   TEXT NOT NULL,
+            user_id   INTEGER DEFAULT 0,
+            code_hash TEXT NOT NULL,
+            expires   TEXT NOT NULL,
+            tries     INTEGER DEFAULT 0,
+            sent_at   TEXT NOT NULL,
+            ip        TEXT DEFAULT '',
+            PRIMARY KEY(email, purpose)
         );
         CREATE TABLE IF NOT EXISTS auth_log(
             id   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1779,51 +1888,140 @@ def init_schema():
     finally:
         con.close()
 
-def bootstrap_pi_cli():
-    """首次启动（users 表为空）时在终端交互创建导师账号。
+def _new_personal_project(con, uid):
+    """给新学生建一个个人课题，避免第一次登录是空白页。"""
+    pid = insert(con, "INSERT INTO projects(name,code,desc,owner_id,assigned_by,assigned_at,"
+                       "origin_id,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                 ("我的实验", "", "自己的第一个课题，可以改名或删掉", uid, 0, "",
+                  uuid.uuid4().hex[:12], now_str()))
+    touch_project(con, pid)
+    return pid
 
-    不做网页版 /setup —— 避免服务一开在局域网里就被人抢注。
+
+def _read_new_account(con, need_role):
+    """终端交互读取一个邮箱账号的信息。返回 (role,email,name,pwd) 或 None。"""
+    role = "student"
+    if need_role:
+        print("  账号类型：")
+        print("    1) 导师（课题组负责人，可以下发课题、查看课题组进度）")
+        print("    2) 学生（个人空间；也可在以后接受导师邀请加入课题组）")
+        while True:
+            try:
+                sel = input("  请选择 1 / 2 [默认 2]：").strip() or "2"
+            except (EOFError, KeyboardInterrupt):
+                return None
+            if sel in ("1", "2"):
+                role = "pi" if sel == "1" else "student"
+                break
+            print("  ✗ 请输入 1 或 2")
+    for _ in range(20):
+        try:
+            email = normalize_email(input("  邮箱（将作为登录账号和找回密码凭证）："))
+            name = input("  显示名（如：王老师 / 张三）：").strip() or email.split("@")[0]
+            pwd = read_pwd("  密码（至少 6 位）：")
+            pwd2 = read_pwd("  再输一遍：")
+        except (EOFError, KeyboardInterrupt):
+            return None
+        if not EMAIL_RE.match(email):
+            print("  ✗ 邮箱格式不对")
+            continue
+        if email_taken(con, email):
+            print("  ✗ 这个邮箱已经有账号了")
+            continue
+        err = validate_password(pwd)
+        if err:
+            print("  ✗ " + err)
+            continue
+        if pwd != pwd2:
+            print("  ✗ 两次密码不一致")
+            continue
+        return role, email, name, pwd
+    return None
+
+
+def bootstrap_first_account_cli():
+    """首次启动（users 表为空）时创建第一个账号：导师或学生二选一。
+
+    学生账号不依赖导师，进入个人空间；导师账号负责课题组管理。
+    不开放网页端首账号注册，避免服务一开在局域网/公网里被抢注。
     """
-    print("\n  首次启动：先建一个导师（PI）账号。")
-    print("  只在这个终端问一次；以后改密码用 python app.py --reset-password <登录名>\n")
+    print("\n  首次启动：创建第一个账号（导师或学生，二选一）。")
+    print("  之后学生可用邮箱自助注册；导师账号只能由服务器管理员在本机创建。")
+    print("  如果还没配置 SMTP，账号会先建成“邮箱未验证”，配好后在设置里验证。\n")
     con = db()
     try:
-        for _ in range(20):
-            try:
-                username = input("  导师登录名（2–24 位字母/数字/_ . -）：").strip()
-                name = input("  导师显示名（如：王老师）：").strip() or username
-                pwd = read_pwd("  密码（至少 4 位）：")
-                pwd2 = read_pwd("  再输一遍：")
-            except (EOFError, KeyboardInterrupt):
-                print("\n  没有建成导师账号，退出。\n")
-                raise SystemExit(1)
-            err = validate_username(username) or validate_password(pwd)
-            if err:
-                print("  ✗ " + err)
-                continue
-            if pwd != pwd2:
-                print("  ✗ 两次密码不一致")
-                continue
-            if user_by_name(con, username):
-                print("  ✗ 这个登录名已被占用")
-                continue
-            create_user(con, username, name, pwd, "pi")
-            print(f"  ✓ 导师账号已建立：{username}\n")
-            return
-        print("  ✗ 多次输入无效，退出。\n")
-        raise SystemExit(1)
+        got = _read_new_account(con, need_role=True)
+        if not got:
+            print("\n  没有创建账号，退出。\n")
+            raise SystemExit(1)
+        role, email, name, pwd = got
+        uid = create_user(con, email, name, pwd, role, email=email,
+                          consent_version=PRIVACY_VERSION, consent_at=now_str(),
+                          is_owner=1)
+        if role == "pi":
+            lid = ensure_pi_lab(con, uid, name)
+            run(con, "UPDATE users SET lab_id=? WHERE id=?", (lid, uid))
+            print(f"\n  ✓ 导师账号已建立：{email}")
+        else:
+            _new_personal_project(con, uid)
+            print(f"\n  ✓ 学生账号已建立：{email}")
+        print("  邮箱验证：登录后到「设置 → 账号邮箱」发送验证码；"
+              "未验证前不能使用邮箱找回密码。")
+        con.commit()
     finally:
         con.close()
 
-def cli_reset_password(username):
+
+def cli_create_pi():
+    """已有学生、还没有导师时，由服务器管理员在本机创建一个导师账号。"""
     con = db()
     try:
-        u = user_by_name(con, username)
+        if one(con, "SELECT id FROM users WHERE role='pi' LIMIT 1"):
+            print("  ✗ 这个部署已经有导师账号了；一个部署只能有一个导师。")
+            return 1
+        got = _read_new_account(con, need_role=False)
+        if not got:
+            return 1
+        _, email, name, pwd = got
+        uid = create_user(con, email, name, pwd, "pi", email=email,
+                          consent_version=PRIVACY_VERSION, consent_at=now_str(),
+                          is_owner=1 if not one(con, "SELECT id FROM users WHERE is_owner=1") else 0)
+        lid = ensure_pi_lab(con, uid, name)
+        run(con, "UPDATE users SET lab_id=? WHERE id=?", (lid, uid))
+        con.commit()
+        print(f"\n  ✓ 导师账号已建立：{email}")
+        return 0
+    finally:
+        con.close()
+
+
+def cli_create_account():
+    """本机/离线模式：管理员手动创建一个学生账号（不依赖 SMTP）。"""
+    con = db()
+    try:
+        got = _read_new_account(con, need_role=False)
+        if not got:
+            return 1
+        _, email, name, pwd = got
+        uid = create_user(con, email, name, pwd, "student", email=email,
+                          consent_version=PRIVACY_VERSION, consent_at=now_str())
+        _new_personal_project(con, uid)
+        con.commit()
+        print(f"\n  ✓ 学生账号已建立：{email}")
+        return 0
+    finally:
+        con.close()
+
+
+def cli_reset_password(login):
+    con = db()
+    try:
+        u = user_by_login(con, login)
         if not u:
-            print(f"  ✗ 没有这个账号：{username}")
+            print(f"  ✗ 没有这个账号：{login}")
             return 1
         try:
-            pwd = read_pwd("  新密码（至少 4 位）：")
+            pwd = read_pwd("  新密码（至少 6 位）：")
             pwd2 = read_pwd("  再输一遍：")
         except (EOFError, KeyboardInterrupt):
             print("\n  已取消")
@@ -1835,7 +2033,7 @@ def cli_reset_password(username):
         salt, h = make_password(pwd)
         run(con, "UPDATE users SET pwd_hash=?, salt=? WHERE id=?", (h, salt, u["id"]))
         run(con, "DELETE FROM sessions WHERE user_id=?", (u["id"],))
-        print(f"  ✓ {username} 的密码已重置，旧会话全部失效")
+        print(f"  ✓ {login} 的密码已重置，旧会话全部失效")
         return 0
     finally:
         con.close()
@@ -1875,9 +2073,9 @@ def ensure_db(reset=False, demo=False, ask=True):
         if not one(con, "SELECT id FROM users LIMIT 1"):
             con.close()
             if not ask:
-                print("  ✗ 还没有导师账号，先运行一次 python app.py 创建")
+                print("  ✗ 还没有账号，先运行一次 python app.py 创建第一个账号")
                 raise SystemExit(1)
-            bootstrap_pi_cli()
+            bootstrap_first_account_cli()
             con = db()
         if reset:
             wipe_data(con)
@@ -3502,19 +3700,21 @@ class Handler(BaseHTTPRequestHandler):
                 (email, code_hash(email, code), exp, now_str(), ip))
             cfg = load_cfg()
             delivery = "console"
-            try:
-                send_mail(cfg, email, "LabNote · 注册验证码",
-                          "你的验证码是 %s\n\n%d 分钟内有效，只能注册一次。\n"
-                          "如果不是你本人操作，忽略这封邮件即可。\n\n—— LabNote"
-                          % (code, CODE_TTL_MIN))
-                delivery = "smtp"
-            except Exception as e:
-                self._audit(con, "email-code", email, False, "smtp: %s" % str(e)[:60])
-                if not DEBUG_CODES:
+            if DEBUG_CODES:
+                print("\n[注册验证码] %s → %s（%d 分钟内有效）"
+                      % (email, code, CODE_TTL_MIN), flush=True)
+                print("   （LABNOTE_DEBUG_CODES=1：仅本地调试；正式部署不要开）", flush=True)
+            else:
+                try:
+                    send_mail(cfg, email, "LabNote · 注册验证码",
+                              "你的验证码是 %s\n\n%d 分钟内有效，只能注册一次。\n"
+                              "如果不是你本人操作，忽略这封邮件即可。\n\n—— LabNote"
+                              % (code, CODE_TTL_MIN))
+                    delivery = "smtp"
+                except Exception as e:
+                    self._audit(con, "email-code", email, False, "smtp: %s" % str(e)[:60])
                     run(con, "DELETE FROM email_codes WHERE email=?", (email,))
                     return self._err("发件邮箱还没配置，或发信失败；请联系导师配置 SMTP 后再注册", 503)
-                print("\n[注册验证码] %s → %s（%d 分钟内有效）" % (email, code, CODE_TTL_MIN), flush=True)
-                print("   （LABNOTE_DEBUG_CODES=1：仅本地调试；正式部署不要开）", flush=True)
             self._audit(con, "email-code", email, True, delivery)
             return self._json({"ok": True, "delivery": delivery, "ttl": CODE_TTL_MIN,
                                "hint": "验证码已发到邮箱" if delivery == "smtp"
@@ -3527,7 +3727,7 @@ class Handler(BaseHTTPRequestHandler):
 
         带邀请码就进导师的课题组，不带就是个个人空间（lab_id=0，导师看不到）。
         """
-        email = (b.get("email") or "").strip().lower()
+        email = normalize_email(b.get("email") or "")
         invite_code = (b.get("invite") or "").strip()
         code = (b.get("code") or "").strip()
         name = (b.get("name") or "").strip()
@@ -3559,7 +3759,7 @@ class Handler(BaseHTTPRequestHandler):
                 run(con, "UPDATE email_codes SET tries=tries+1 WHERE email=?", (email,))
                 left = CODE_MAX_TRIES - int(row["tries"] or 0) - 1
                 return self._err("验证码不对，还能试 %d 次" % max(left, 0))
-            if user_by_name(con, email):
+            if email_taken(con, email):
                 return self._err("这个邮箱已经注册过了，直接登录")
             # 有邀请码就进组；邀请码无效不拦注册，按个人空间处理（前端会提示）
             lab_id, inv_note = 0, ""
@@ -3573,7 +3773,8 @@ class Handler(BaseHTTPRequestHandler):
                     if inviter and inviter["lab_id"]:
                         lab_id = inviter["lab_id"]
             uid = create_user(con, email, name, pwd, "student",
-                              consent_version=PRIVACY_VERSION, consent_at=now_str())
+                              consent_version=PRIVACY_VERSION, consent_at=now_str(),
+                              email=email, email_verified_at=now_str())
             if lab_id:
                 run(con, "UPDATE users SET lab_id=? WHERE id=?", (lab_id, uid))
                 run(con, "UPDATE invites SET used_by=?, used_at=? WHERE code=?", (uid, now_str(), invite_code))
@@ -3594,63 +3795,185 @@ class Handler(BaseHTTPRequestHandler):
             con.close()
 
     def _login(self, b):
-        username = (b.get("username") or "").strip()
+        login = (b.get("username") or "").strip()
         pwd = b.get("password") or ""
         ip = self._ip()
-        rlkey = "login:" + ip + "|" + username.lower()
+        rlkey = "login:" + ip + "|" + login.lower()
         ok, wait = rate_ok(rlkey, 6, 300)
         if not ok:
             return self._err("密码错太多次，%d 秒后再试" % wait, 429)
         con = db()
         try:
-            u = user_by_name(con, username)
+            u = user_by_login(con, login)
             if not u or not check_pwd(u, pwd):
-                self._audit(con, "login", username, False)
+                self._audit(con, "login", login, False)
                 return self._err("账号或密码不对", 401)
             if not u["active"]:
-                self._audit(con, "login", username, False, "disabled")
+                self._audit(con, "login", login, False, "disabled")
                 return self._err("这个账号已被停用，请联系导师", 403)
             _RL.pop(rlkey, None)
             token, _ = create_session(con, u["id"])
             self._set_session(token)
-            self._audit(con, "login", username, True)
+            self._audit(con, "login", u["email"] or u["username"], True)
             return self._json(dict(public_user(u), ok=True))
         finally:
             con.close()
 
     def _register(self, b):
-        code = (b.get("code") or "").strip()
-        name = (b.get("name") or "").strip()
-        username = (b.get("username") or "").strip()
-        pwd = b.get("password") or ""
+        # 旧版“邀请码 + 自定登录名”入口已下线：统一走邮箱注册
+        return self._err("账号注册已统一改为邮箱注册，请在注册页填写邮箱和验证码。", 410)
+
+    def _smtp_ready(self):
+        cfg = load_cfg()
+        return bool((cfg.get("smtp_host") or "").strip()
+                    and (cfg.get("smtp_user") or "").strip()
+                    and (cfg.get("smtp_pass") or "").strip())
+
+    def _password_code(self, b):
+        """忘记密码：发重置验证码。无论邮箱是否存在都返回同一句提示。"""
+        email = normalize_email(b.get("email") or "")
+        if not EMAIL_RE.match(email):
+            return self._err("邮箱格式不对")
+        ip = self._ip()
+        ok, wait = rate_ok("pwd:mail:" + email, 1, 60)
+        if not ok:
+            return self._err("刚发过，%d 秒后再试" % wait, 429)
+        ok, wait = rate_ok("pwd:mailh:" + email, 5, 3600)
+        if not ok:
+            return self._err("这个邮箱一小时内发太多次了，稍后再试", 429)
+        ok, wait = rate_ok("pwd:ip:" + ip, 20, 3600)
+        if not ok:
+            return self._err("请求太频繁，稍后再试", 429)
+        if not self._smtp_ready() and not DEBUG_CODES:
+            return self._err("发件邮箱还没配置，无法发送验证码；请联系服务器管理员重置密码。", 503)
         con = db()
         try:
-            err = invite_error(one(con, "SELECT * FROM invites WHERE code=?", (code,)))
-            if err:
-                return self._err(err, 400)
-            if not name:
-                return self._err("请填显示名")
-            err = validate_username(username) or validate_password(pwd)
-            if err:
-                return self._err(err, 400)
-            err = check_consent(b)
-            if err:
-                return self._err(err, 400)
-            if user_by_name(con, username):
-                return self._err("这个登录名已被占用", 400)
-            inv = one(con, "SELECT * FROM invites WHERE code=?", (code,))
-            inviter = one(con, "SELECT lab_id FROM users WHERE id=?", (inv["created_by"],)) if inv else None
-            uid = create_user(con, username, name, pwd, "student",
-                              consent_version=PRIVACY_VERSION, consent_at=now_str())
-            if inviter and inviter["lab_id"]:
-                run(con, "UPDATE users SET lab_id=? WHERE id=?", (inviter["lab_id"], uid))
-            run(con, "UPDATE invites SET used_by=?, used_at=? WHERE code=?", (uid, now_str(), code))
-            token, _ = create_session(con, uid)
-            self._set_session(token)
-            return self._json({"ok": True, "id": uid, "username": username,
-                               "name": name, "role": "student"})
+            u = user_by_email(con, email)
+            delivered = False
+            if u and u["active"] and (u["email_verified_at"] or ""):
+                code = save_account_code(con, email, "reset", u["id"], ip)
+                if DEBUG_CODES:
+                    print("\n[找回密码验证码] %s → %s（%d 分钟内有效）"
+                          % (email, code, CODE_TTL_MIN), flush=True)
+                    delivered = True
+                else:
+                    try:
+                        send_mail(load_cfg(), email, "LabNote · 找回密码验证码",
+                                  "你的找回密码验证码是 %s\n\n%d 分钟内有效；如非本人操作请忽略。\n"
+                                  "—— LabNote" % (code, CODE_TTL_MIN))
+                        delivered = True
+                    except Exception:
+                        run(con, "DELETE FROM account_codes WHERE email=? AND purpose='reset'", (email,))
+                        self._audit(con, "password-code", email, False, "smtp")
+                        return self._err("验证码发送失败；请稍后重试或联系服务器管理员。", 503)
+            self._audit(con, "password-code", email, True, "sent" if delivered else "ignored")
+            return self._json({"ok": True, "ttl": CODE_TTL_MIN,
+                               "hint": "如果该邮箱已注册，验证码已发送，10 分钟内有效。"})
         finally:
             con.close()
+
+    def _password_reset(self, b):
+        """用邮箱验证码重置密码；重置后踢掉该账号全部旧会话。"""
+        email = normalize_email(b.get("email") or "")
+        code = str(b.get("code") or "").strip()
+        pwd = b.get("password") or ""
+        if not EMAIL_RE.match(email):
+            return self._err("邮箱格式不对")
+        if not re.match(r"^\d{6}$", code):
+            return self._err("验证码是 6 位数字")
+        err = validate_password(pwd)
+        if err:
+            return self._err(err, 400)
+        con = db()
+        try:
+            u = user_by_email(con, email)
+            if not u or not (u["email_verified_at"] or ""):
+                return self._err("验证码无效或已过期，请重新获取", 400)
+            ok, msg = check_account_code(con, email, "reset", code, consume=True)
+            if not ok:
+                return self._err(msg, 400)
+            salt, h = make_password(pwd)
+            run(con, "UPDATE users SET pwd_hash=?, salt=? WHERE id=?", (h, salt, u["id"]))
+            run(con, "DELETE FROM sessions WHERE user_id=?", (u["id"],))
+            self._audit(con, "password-reset", email, True)
+            return self._json({"ok": True})
+        finally:
+            con.close()
+
+    def _account_email_code(self, con, u, b):
+        """登录后绑定/修改邮箱：先给目标邮箱发验证码。"""
+        email = normalize_email(b.get("email") or "")
+        if not EMAIL_RE.match(email):
+            return self._err("邮箱格式不对")
+        if email_taken(con, email, u["id"]):
+            return self._err("这个邮箱已被其他账号使用")
+        ip = self._ip()
+        ok, wait = rate_ok("bind:mail:" + email + ":" + str(u["id"]), 1, 60)
+        if not ok:
+            return self._err("刚发过，%d 秒后再试" % wait, 429)
+        if not self._smtp_ready() and not DEBUG_CODES:
+            return self._err("发件邮箱还没配置，无法发送验证码。", 503)
+        code = save_account_code(con, email, "verify", u["id"], ip)
+        if DEBUG_CODES:
+            print("\n[邮箱验证码] %s → %s（%d 分钟内有效）"
+                  % (email, code, CODE_TTL_MIN), flush=True)
+        else:
+            try:
+                send_mail(load_cfg(), email, "LabNote · 邮箱验证码",
+                          "你的邮箱验证码是 %s\n\n%d 分钟内有效；如非本人操作请忽略。\n"
+                          "—— LabNote" % (code, CODE_TTL_MIN))
+            except Exception:
+                run(con, "DELETE FROM account_codes WHERE email=? AND purpose='verify'", (email,))
+                return self._err("验证码发送失败；请检查发件邮箱设置后重试。", 503)
+        self._audit(con, "email-code", email, True, "bind")
+        return self._json({"ok": True, "ttl": CODE_TTL_MIN,
+                           "hint": "验证码已发送，10 分钟内有效。"})
+
+    def _account_email_bind(self, con, u, b):
+        email = normalize_email(b.get("email") or "")
+        code = str(b.get("code") or "").strip()
+        if not EMAIL_RE.match(email):
+            return self._err("邮箱格式不对")
+        if not re.match(r"^\d{6}$", code):
+            return self._err("验证码是 6 位数字")
+        if email_taken(con, email, u["id"]):
+            return self._err("这个邮箱已被其他账号使用")
+        ok, msg = check_account_code(con, email, "verify", code, consume=True)
+        if not ok:
+            return self._err(msg, 400)
+        run(con, "UPDATE users SET email=?, email_verified_at=? WHERE id=?",
+            (email, now_str(), u["id"]))
+        self._audit(con, "email-bind", email, True)
+        return self._json({"ok": True, "email": email, "email_verified": True})
+
+    def _update_check(self):
+        """查询 GitHub 上的版本信息；只取元数据，不上传任何本地数据。"""
+        import urllib.request
+        current = APP_VERSION
+        cached = getattr(self.server, "_update_cache", None)
+        if cached and time.time() - cached[0] < 6 * 3600:
+            info = cached[1]
+        else:
+            try:
+                req = urllib.request.Request(
+                    UPDATE_INFO_URL, headers={"User-Agent": "LabNote/" + current})
+                with urllib.request.urlopen(req, timeout=4) as r:
+                    info = json.loads(r.read().decode("utf-8"))
+                if not isinstance(info, dict) or not info.get("version"):
+                    raise ValueError("bad version json")
+            except Exception:
+                return self._err("检查更新失败（网络不可用或仓库暂未发布版本信息）", 502)
+            self.server._update_cache = (time.time(), info)
+        def parse(v):
+            try:
+                return tuple(int(x) for x in str(v).strip().lstrip("vV").split("."))
+            except Exception:
+                return (0,)
+        latest = info.get("version") or ""
+        return self._json({"ok": True, "current": current, "latest": latest,
+                           "update": parse(latest) > parse(current),
+                           "notes": info.get("notes") or "",
+                           "url": info.get("url") or "https://github.com/Crazycumin/LabNote/releases"})
 
     def _change_password(self, con, u, b):
         old = b.get("old") or ""
@@ -3793,12 +4116,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         if p == "/api/me":
             out = dict(public_user(u), ok=True)
+            out["version"] = APP_VERSION
             con = db()
             try:
                 out["lab_name"] = lab_name(con, out.get("lab_id") or 0)
             finally:
                 con.close()
             return self._json(out)
+        if p == "/api/update-check":
+            return self._update_check()
         if p == "/api/state":
             if u["role"] != "student":
                 return self._err("导师没有实验明细视图，请用总览", 403)
@@ -3961,6 +4287,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._register(b)
         if p == "/api/auth/email-code":
             return self._email_code(b)
+        if p == "/api/auth/password-code":
+            return self._password_code(b)
+        if p == "/api/auth/password-reset":
+            return self._password_reset(b)
         if p == "/api/register/email":
             return self._register_email(b)
         if not self._csrf_ok():
@@ -3979,6 +4309,12 @@ class Handler(BaseHTTPRequestHandler):
 
             if p == "/api/password":
                 return self._change_password(con, u, b)
+
+            if p == "/api/account/email-code":
+                return self._account_email_code(con, u, b)
+
+            if p == "/api/account/email":
+                return self._account_email_bind(con, u, b)
 
             if p == "/api/account/delete":
                 return self._delete_account(con, u, b)
@@ -4192,8 +4528,8 @@ class Handler(BaseHTTPRequestHandler):
                                                      "smtp_user", "smtp_from", "smtp_pass", "clear_smtp"))
                 if not server_wanted:
                     return self._json(cfg_public(u["id"], con))
-                if u["role"] != "pi":
-                    return self._err("发件邮箱和 OCR 是服务器级设置，只有导师能改", 403)
+                if u["role"] != "pi" and not (u["is_owner"] if "is_owner" in u.keys() else 0):
+                    return self._err("发件邮箱和 OCR 是服务器级设置，只有导师或部署者能改", 403)
                 cfg = load_cfg()
                 if str(b.get("ocr_engine") or "").strip() in ("auto", "local", "vision", "off"):
                     cfg["ocr_engine"] = str(b["ocr_engine"]).strip()
@@ -5240,8 +5576,9 @@ def delete_account(con, u):
     run(con, "UPDATE invites SET used_by=0 WHERE used_by=?", (uid,))
     run(con, "DELETE FROM sessions WHERE user_id=?", (uid,))
     run(con, "DELETE FROM user_ai WHERE user_id=?", (uid,))
-    run(con, "DELETE FROM email_codes WHERE email=?", (u["username"],))
-    run(con, "DELETE FROM auth_log WHERE who=?", (u["username"],))
+    run(con, "DELETE FROM email_codes WHERE email=?", (normalize_email(u["email"] or u["username"]),))
+    run(con, "DELETE FROM account_codes WHERE user_id=?", (uid,))
+    run(con, "DELETE FROM auth_log WHERE who IN (?,?)", (u["username"], u["email"] or u["username"]))
     run(con, "DELETE FROM users WHERE id=?", (uid,))
     return ""
 
@@ -5251,8 +5588,13 @@ def main():
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--reset", action="store_true", help="清空并重新灌入演示数据（保留账号）")
     ap.add_argument("--demo", action="store_true", help="灌入多角色演示数据（1 导师 + 2 学生 + 3 课题）")
-    ap.add_argument("--reset-password", metavar="USERNAME", default="",
-                    help="重设某个账号的密码")
+    ap.add_argument("--reset-password", metavar="LOGIN", default="",
+                    help="按登录名或邮箱重设密码（服务器管理员）")
+    ap.add_argument("--create-pi", action="store_true",
+                    help="已有学生但没有导师时，创建一位导师账号")
+    ap.add_argument("--create-account", action="store_true",
+                    help="离线/本机模式：手动创建一个学生账号")
+    ap.add_argument("--open", action="store_true", help="启动后自动打开浏览器")
     a = ap.parse_args()
 
     try:
@@ -5263,11 +5605,20 @@ def main():
     if a.reset_password:
         init_schema()
         sys.exit(cli_reset_password(a.reset_password))
+    if a.create_pi:
+        init_schema()
+        sys.exit(cli_create_pi())
+    if a.create_account:
+        init_schema()
+        sys.exit(cli_create_account())
 
     ensure_db(reset=a.reset, demo=a.demo)
     srv = ThreadingHTTPServer((a.host, a.port), Handler)
     ip = lan_ip()
-    print("\n  LabNote  v0.7 · 课题组版")
+    if a.open:
+        import threading as _th, webbrowser as _wb
+        _th.Timer(1.2, lambda: _wb.open("http://127.0.0.1:%d" % a.port)).start()
+    print("\n  LabNote  v%s · 课题组版" % APP_VERSION)
     print("  " + "-" * 46)
     print(f"  本机：  http://127.0.0.1:{a.port}")
     print(f"  手机：  http://{ip}:{a.port}   （同一 WiFi）")
