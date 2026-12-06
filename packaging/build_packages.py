@@ -119,80 +119,29 @@ if errorlevel 1 pause
     shutil.make_archive(zip_path[:-4], "zip", DIST, "LabNote-Windows-x64")
     print("built", zip_path)
 
-    # 一键安装包：自解压 EXE + payload.zip + install.bat
-    # IExpress 对中文路径不友好，先在纯 ASCII 临时目录生成，再复制回 dist
-    staging = r"C:\LabNoteBuild"
-    if os.path.isdir(staging):
-        shutil.rmtree(staging)
-    os.makedirs(staging)
-    payload_zip = os.path.join(staging, "payload.zip")
+    # 一键安装包：C# WinForms 安装器（有封面、进度、错误提示）
+    installer_dir = os.path.join(ROOT, "packaging", "installer")
+    cover = os.path.join(installer_dir, "cover.png")
+    if not os.path.exists(cover):
+        sh('%s "%s"' % (sys.executable, os.path.join(installer_dir, "make_cover.py")))
+    payload_zip = os.path.join(installer_dir, "payload.zip")
+    if os.path.exists(payload_zip):
+        os.remove(payload_zip)
     shutil.make_archive(payload_zip[:-4], "zip", portable)
-    write_text(os.path.join(staging, "install.bat"), """@echo off
-chcp 65001 >nul
-set "DEST=%LOCALAPPDATA%\\LabNote"
-echo.
-echo   正在安装 LabNote 到：
-echo   %DEST%
-echo.
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -LiteralPath '%~dp0payload.zip' -DestinationPath $env:LOCALAPPDATA\\LabNote -Force"
-if errorlevel 1 goto fail
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws=New-Object -ComObject WScript.Shell; $p=[IO.Path]::Combine($env:LOCALAPPDATA,'LabNote','start-labnote.bat'); $s=$ws.CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'),'LabNote.lnk')); $s.TargetPath=$p; $s.WorkingDirectory=[IO.Path]::GetDirectoryName($p); $s.Save()"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws=New-Object -ComObject WScript.Shell; $p=[IO.Path]::Combine($env:LOCALAPPDATA,'LabNote','demo-labnote.bat'); $s=$ws.CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'),'LabNote 演示模式.lnk')); $s.TargetPath=$p; $s.WorkingDirectory=[IO.Path]::GetDirectoryName($p); $s.Save()"
-start "" "%DEST%\\start-labnote.bat"
-exit /b 0
-:fail
-echo 安装失败，请把本窗口截图反馈给开发者。
-pause
-""", "gbk")
-    sed = os.path.join(staging, "package.sed")
-    target = os.path.join(staging, "LabNote-Windows-x64-Setup.exe")
-    sed_text = """[Version]
-Class=IEXPRESS
-SEDVersion=3
-[Options]
-PackagePurpose=InstallApp
-ShowInstallProgramWindow=0
-HideExtractAnimation=1
-UseLongFileName=1
-InsideCompressed=1
-CAB_FixedSize=0
-CAB_ResvCodeSigning=0
-RebootMode=N
-InstallPrompt=
-DisplayLicense=
-FinishMessage=
-TargetName=%s
-FriendlyName=LabNote
-AppLaunched=install.bat
-PostInstallCmd=<None>
-AdminQuietInstCmd=
-UserQuietInstCmd=
-SourceFiles=SourceFiles
-[Strings]
-FILE0=payload.zip
-FILE1=install.bat
-[SourceFiles]
-SourceFiles0=%s
-[SourceFiles0]
-%%FILE0%%=
-%%FILE1%%=
-""" % (target, staging)
-    write_text(sed, sed_text, "gbk")
-    print("building installer via IExpress ...")
-    # IExpress 有时返回 1（内部 CAB 清理告警），但会正常产出 exe；以文件是否稳定为准
-    subprocess.run('iexpress /N /Q "%s"' % sed, shell=True, check=False)
-    import time as _time
-    for _ in range(360):
-        if os.path.exists(target) and os.path.getsize(target) > 1_000_000:
-            _time.sleep(1)
-            break
-        _time.sleep(0.5)
-    if os.path.exists(target):
-        final = os.path.join(DIST, "LabNote-Windows-x64-Setup.exe")
-        shutil.copy2(target, final)
-        print("built", final)
-    else:
-        print("IExpress did not produce", target)
+    csc = r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+    if not os.path.exists(csc):
+        csc = r"C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+    final = os.path.join(DIST, "LabNote-Windows-x64-Setup.exe")
+    cmd = [
+        csc, "/nologo", "/codepage:65001", "/target:winexe", "/out:" + final,
+        "/resource:%s,payload.zip" % payload_zip,
+        "/resource:%s,cover.png" % cover,
+        "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
+        "/r:System.IO.Compression.FileSystem.dll", "/r:System.IO.Compression.dll",
+        os.path.join(installer_dir, "Installer.cs"),
+    ]
+    subprocess.run(cmd, check=True)
+    print("built", final)
 
 
 def build_linux():
