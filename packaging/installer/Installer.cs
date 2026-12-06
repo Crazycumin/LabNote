@@ -99,7 +99,7 @@ namespace LabNoteSetup
         {
             try
             {
-                string bat = Path.Combine(dest, "start-labnote.bat");
+                string bat = Path.Combine(dest, "LabNote.exe");
                 string icon = Path.Combine(dest, "labnote.ico");
                 string ps = "$ws=New-Object -ComObject WScript.Shell; " +
                     "$p='" + bat.Replace("'", "''") + "'; " +
@@ -107,6 +107,8 @@ namespace LabNoteSetup
                     "$d=[IO.Path]::GetDirectoryName($p); " +
                     "$s=$ws.CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'),'LabNote.lnk')); " +
                     "$s.TargetPath=$p; $s.WorkingDirectory=$d; $s.IconLocation=$i; $s.Description='LabNote 本地实验工作台'; $s.Save(); " +
+                    "$s3=$ws.CreateShortcut([IO.Path]::Combine([Environment]::GetFolderPath('Desktop'),'LabNote 演示模式.lnk')); " +
+                    "$s3.TargetPath=$p; $s3.Arguments='--demo'; $s3.WorkingDirectory=$d; $s3.IconLocation=$i; $s3.Description='LabNote 演示模式'; $s3.Save(); " +
                     "$m=[IO.Path]::Combine([Environment]::GetFolderPath('Programs'),'LabNote'); " +
                     "[IO.Directory]::CreateDirectory($m) | Out-Null; " +
                     "$s2=$ws.CreateShortcut([IO.Path]::Combine($m,'LabNote.lnk')); " +
@@ -127,11 +129,12 @@ namespace LabNoteSetup
 
         public static void Launch(string dest)
         {
-            string bat = Path.Combine(dest, "start-labnote.bat");
-            if (!File.Exists(bat)) throw new FileNotFoundException("找不到启动脚本", bat);
+            string exe = Path.Combine(dest, "LabNote.exe");
+            if (!File.Exists(exe)) exe = Path.Combine(dest, "start-labnote.bat");
+            if (!File.Exists(exe)) throw new FileNotFoundException("找不到 LabNote 启动器", exe);
             Process.Start(new ProcessStartInfo
             {
-                FileName = bat,
+                FileName = exe,
                 WorkingDirectory = dest,
                 UseShellExecute = true
             });
