@@ -69,7 +69,7 @@ _SECRET_WARNED = False
 DEBUG_CODES = os.environ.get("LABNOTE_DEBUG_CODES") == "1"
 PRIVACY_VERSION = "2026-12-06"
 APP_VERSION = "0.8.0"
-UPDATE_INFO_URL = "https://raw.githubusercontent.com/Crazycumin/LabNote/main/version.json"
+UPDATE_INFO_URL = "https://cdn.jsdelivr.net/gh/Crazycumin/LabNote@main/version.json"
 
 
 def _secret_warn(msg):
