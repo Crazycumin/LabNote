@@ -1,0 +1,30 @@
+# 数据与隐私：真实实验数据不入库
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.run/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 演示录屏等大文件
+*.mp4
+*.mov
+
+# 比赛 / 法务 / 内部工作材料，不随开源仓库发布
+defense/
+legal/
+docs/defense/
+AGENTS.md
+tools/

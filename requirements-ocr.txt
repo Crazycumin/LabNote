@@ -1,0 +1,12 @@
+# 可选依赖：只有「扫描件 / 拍照」需要装，核心功能（Word / PDF 文字层 / 规则解析）零依赖。
+#
+#   pip install -r requirements-ocr.txt
+#
+# rapidocr 跑的是 PaddleOCR 那套 PP-OCR 模型（也是 Umi-OCR 背后的引擎之一），
+# 装在同一个进程里，不另开程序、不占端口、不联网。
+#
+# 如果 pip 找不到 rapidocr（老版本叫 rapidocr_onnxruntime），装那个也行，
+# 代码两个包名都认：
+#   pip install rapidocr_onnxruntime
+rapidocr>=3.0.0
+onnxruntime>=1.17.0
