@@ -1,4 +1,4 @@
-﻿# LabNote
+# LabNote
 
 > 本地优先的课题组实验记录系统 · 导师 / 学生双角色 · 零第三方运行时依赖 · MIT 开源
 
@@ -119,7 +119,7 @@ python app.py --reset      # 清空业务数据并恢复演示课题（保留账
 
 启动后访问 `http://127.0.0.1:8765`；同一局域网内的手机可访问终端打印的局域网地址。Windows 用户也可直接双击 `run.bat` 启动。
 
-演示数据的账号为：导师 `pi / labnote`，学生 `zhangsan / labnote`、`lisi / labnote`。演示模式使用独立数据库 `data/demo.db`，不会影响正式数据（见 [演示模式.bat](演示模式.bat)）。
+演示数据的账号为：导师 `demo-pi / labnote`，学生 `demo-stu1 / labnote`、`demo-stu2 / labnote`。演示模式使用独立数据库 `data/demo.db`，不会影响正式数据（见 [演示模式.bat](演示模式.bat)）。
 
 ## 六、可选能力与配置
 

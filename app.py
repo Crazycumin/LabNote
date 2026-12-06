@@ -1383,10 +1383,12 @@ def seed_demo(con):
     重置为 labnote。真实部署里请只用 --reset。
     """
     wipe_data(con)
-    pi_id = upsert_demo_user(con, "pi", "王老师", "labnote", "pi")
-    zs_id = upsert_demo_user(con, "zhangsan", "张三", "labnote", "student")
-    ls_id = upsert_demo_user(con, "lisi", "李四", "labnote", "student")
-    lid = ensure_pi_lab(con, pi_id, "王老师")
+    # 旧版演示账号（pi / zhangsan / lisi）不属于真实数据，升级后一并清掉，避免演示库里混着两套账号
+    run(con, "DELETE FROM users WHERE username IN ('pi','zhangsan','lisi')")
+    pi_id = upsert_demo_user(con, "demo-pi", "示例导师", "labnote", "pi")
+    zs_id = upsert_demo_user(con, "demo-stu1", "学生甲", "labnote", "student")
+    ls_id = upsert_demo_user(con, "demo-stu2", "学生乙", "labnote", "student")
+    lid = ensure_pi_lab(con, pi_id, "示例课题组")
     run(con, "UPDATE users SET lab_id=? WHERE id IN (?,?,?)", (lid, pi_id, zs_id, ls_id))
 
     today = date.today()
@@ -1470,6 +1472,64 @@ def seed_demo(con):
     g = _goal(con, m, "克隆 CYP6 全长并测序", "running", "", 1)
     _exp(con, m, g, "CYP6 全长 PCR", "running", d(0), tz["pcr"], "PCR 扩增", TPL_PCR, done_n=2,
          results={1: "25 μL 体系", 2: "退火 58℃，条带单一"}, category="PCR 扩增")
+    # ---- 统一改成通用演示命名（示例数据，不出现真实课题/学科细节） ----
+    def _cn(n):
+        cn = "零一二三四五六七八九"
+        if n <= 10:
+            return "十" if n == 10 else cn[n]
+        if n < 20:
+            return "十" + cn[n - 10]
+        a, b = divmod(n, 10)
+        return cn[a] + "十" + (cn[b] if b else "")
+
+    def _cap(n):
+        s = ""
+        while n > 0:
+            n, r = divmod(n - 1, 26)
+            s = chr(65 + r) + s
+        return s
+
+    for pid, letter in ((p1, "A"), (p2, "B"), (p3a, "C"), (p3b, "C")):
+        run(con, "UPDATE projects SET name=?, code=?, desc=? WHERE id=?",
+            ("课题" + letter, "P-" + letter, "示例课题说明（演示数据）", pid))
+        phases = con.execute("SELECT id FROM phases WHERE project_id=? ORDER BY seq,id", (pid,)).fetchall()
+        for i, ph in enumerate(phases, 1):
+            run(con, "UPDATE phases SET name=?, desc='示例模块说明' WHERE id=?",
+                ("模块" + _cap(i), ph[0]))
+        goals = con.execute(
+            "SELECT g.id FROM goals g JOIN phases ph ON ph.id=g.phase_id"
+            " WHERE ph.project_id=? ORDER BY ph.seq,g.seq,g.id", (pid,)).fetchall()
+        for i, g in enumerate(goals, 1):
+            run(con, "UPDATE goals SET name=?, note='' WHERE id=?", ("目标" + _cap(i), g[0]))
+
+    for uid in (zs_id, ls_id):
+        exps = con.execute(
+            "SELECT e.id FROM experiments e JOIN phases ph ON ph.id=e.phase_id"
+            " JOIN projects p ON p.id=ph.project_id WHERE p.owner_id=?"
+            " ORDER BY e.planned_date,e.id", (uid,)).fetchall()
+        for i, e in enumerate(exps, 1):
+            run(con, "UPDATE experiments SET name=?, category='常规实验', notes='' WHERE id=?",
+                ("实验" + _cn(i), e[0]))
+            for seq, st in enumerate(con.execute(
+                    "SELECT id FROM steps WHERE experiment_id=? ORDER BY seq,id", (e[0],)).fetchall(), 1):
+                idx = (seq - 1) % 4
+                text = ("步骤一：准备实验材料", "步骤二：执行实验操作",
+                        "步骤三：观察并记录结果", "步骤四：整理与保存数据")[idx]
+                params = ('{"参数A": "10 min", "参数B": "25"}', '{"参数C": "5", "参数D": "1.0"}',
+                          '{"参数E": "30 s"}', "{}")[idx]
+                run(con, "UPDATE steps SET text=?, params=?, result='' WHERE id=?", (text, params, st[0]))
+
+        templates = con.execute("SELECT id FROM templates WHERE scope_id=? ORDER BY id", (-uid,)).fetchall()
+        for i, t in enumerate(templates, 1):
+            run(con, "UPDATE templates SET name=?, category='通用', desc='演示用技能（示例数据）' WHERE id=?",
+                ("技能" + _cn(i), t[0]))
+        tags = con.execute("SELECT id FROM tags WHERE scope_id=? ORDER BY id", (-uid,)).fetchall()
+        for i, t in enumerate(tags, 1):
+            run(con, "UPDATE tags SET name=? WHERE id=?", ("标签" + _cn(i), t[0]))
+
+    for i, m in enumerate(con.execute("SELECT id FROM manuals ORDER BY id").fetchall(), 1):
+        run(con, "UPDATE manuals SET title=?, brand='' WHERE id=?", ("说明书示例" + _cn(i), m[0]))
+
     return {"pi": pi_id, "zhangsan": zs_id, "lisi": ls_id,
             "projects": [p1, p2, p3a, p3b]}
 
@@ -5213,7 +5273,7 @@ def main():
     print(f"  手机：  http://{ip}:{a.port}   （同一 WiFi）")
     print(f"  数据：  {DB_PATH}")
     if a.demo:
-        print("  演示：  pi / labnote（导师）· zhangsan / lisi / labnote（学生）")
+        print("  演示：  demo-pi / labnote（导师）· demo-stu1 / demo-stu2 / labnote（学生）")
     print("  " + "-" * 46)
     print("  Ctrl+C 停止\n")
     try:

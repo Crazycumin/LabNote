@@ -1623,7 +1623,7 @@ function openAssign(){
     <form id="assignForm">
       <div class="field"><label for="asName">课题名</label>
         <input id="asName" name="name" type="text" required maxlength="60"
-          placeholder="例如：CYP6 功能验证" autocomplete="off" enterkeyhint="next"></div>
+          placeholder="例如：课题E" autocomplete="off" enterkeyhint="next"></div>
       <div class="field"><label for="asDesc">说明（选填）</label>
         <textarea id="asDesc" name="desc" style="min-height:80px"
           placeholder="想建议的模块写在这里，不会预建"></textarea></div>
@@ -1694,7 +1694,7 @@ function viewToday(){
     || (sk(a)-sk(b)) || (a.e.id-b.e.id));
   const plan = `<form class="planbar" id="planForm">
       <label class="vh" for="planIn">要做什么实验</label>
-      <input id="planIn" placeholder="说一句：明天做 PCR、胶回收" autocomplete="off" enterkeyhint="send">
+      <input id="planIn" placeholder="说一句：明天要做什么实验" autocomplete="off" enterkeyhint="send">
       <button type="submit">添加</button>
     </form>`;
   if(!list.length){
@@ -1767,7 +1767,7 @@ function moduleTree(p){
           <span class="gck" aria-hidden="true"></span>
           <div class="gmain">
             <input id="draftGoalIn" class="draftinp" data-pid="${ph.id}"
-              placeholder="新目标，例如：构建 pMD19-CYP6 克隆载体" autocomplete="off">
+              placeholder="新目标，例如：目标A" autocomplete="off">
             <div class="gmeta">回车保存 · Esc 取消</div>
           </div>
         </div>` : ''}
@@ -1955,7 +1955,7 @@ function viewTpl(){
       `<button class="skchip${c === cur ? ' on' : ''}" data-act="skill-cat" data-c="${esc(c)}">${esc(c)}</button>`
     ).join('')}</div>
     <input class="skillq" id="skillQ" value="${esc(S.skillQ || '')}"
-      placeholder="找技能：PCR / 胶回收 / 转化" autocomplete="off">
+      placeholder="找技能：名称 / 类别" autocomplete="off">
     <p class="tip" style="margin:2px 0 8px">技能只有你自己能看到和修改，不跟课题组共享。</p>
     ${list.length
       ? `<div class="skills">${heroHtml}${rest.map(tile).join('')}</div>`
@@ -2575,7 +2575,7 @@ async function openManual(id){
 function viewDocs(){
   if(S.manual) return viewManual();
   const list = S.manuals || [];
-  return `<div class="searchbox"><input id="docQ" placeholder="搜说明书：无缝克隆 / 洗脱 / 退火"
+  return `<div class="searchbox"><input id="docQ" placeholder="搜说明书：标题 / 关键词"
       value="${esc(S.docQ || '')}" autocomplete="off"></div>
     <button class="docup" data-act="upload-manual">＋ 上传说明书
       <small>PDF / Word / 文本文件，原文件和文字都会存下来</small></button>
@@ -2967,7 +2967,7 @@ function openNew(preTplId, preGoalId){
     <h1>新建实验</h1>
     <div class="field"><label for="mTpl">套用技能</label><select id="mTpl">${tpls}</select></div>
     <div class="field"><label for="mGoal">归到哪个目标</label><select id="mGoal">${opts.join('')||'<option value="">（先建模块和目标）</option>'}</select></div>
-    <div class="field"><label for="mName">实验名称</label><input id="mName" placeholder="例如：PCR 扩增 CYP6 片段"></div>
+    <div class="field"><label for="mName">实验名称</label><input id="mName" placeholder="例如：实验一"></div>
     <div class="field"><label for="mDate">日期</label><input id="mDate" type="date" value="${S.sel||S.data.today}"></div>
     <div class="btns"><button class="primary" data-act="create-exp">创建</button><button class="ghost" data-act="close-modal">取消</button></div>`;
   openModal();
@@ -3285,8 +3285,8 @@ function editProject(p){
 function addProject(){
   openForm({
     title:'新建课题',
-    fields:[{key:'name',label:'课题名称',ph:'例如：白纹伊蚊 CYP6 基因功能验证'},
-            {key:'code',label:'代号（可空）',ph:'AE-CYP6'},
+    fields:[{key:'name',label:'课题名称',ph:'例如：课题A'},
+            {key:'code',label:'代号（可空）',ph:'P-A'},
             {key:'desc',label:'一句话说明',ph:'这个课题要回答什么问题'}],
     saveText:'创建',
     onSave: async v=>{
@@ -4449,10 +4449,10 @@ document.addEventListener('click', async ev=>{
       openForm({
         title:'改标签',
         fields:[
-          {key:'name', label:'标签名', value:t.name, ph:'CYP6 / pMD19-CYP6'},
+          {key:'name', label:'标签名', value:t.name, ph:'标签一 / 标签二'},
           {key:'kind', label:'类别', value:t.kind || '', ph:'gene / plasmid / strain / reagent'},
           {key:'aliases', label:'别名（用逗号分开）', value:(t.aliases || []).join('，'),
-           ph:'CYP6A1，细胞色素 P450'},
+           ph:'例如：别名一'},
         ],
         saveText:'保存',
         onSave: async v=>{
