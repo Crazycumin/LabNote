@@ -31,3 +31,6 @@ tools/
 
 dist/
 
+
+packaging/installer/payload.zip
+
