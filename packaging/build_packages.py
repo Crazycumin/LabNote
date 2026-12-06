@@ -154,7 +154,7 @@ PackagePurpose=InstallApp
 ShowInstallProgramWindow=0
 HideExtractAnimation=1
 UseLongFileName=1
-InsideCompressed=0
+InsideCompressed=1
 CAB_FixedSize=0
 CAB_ResvCodeSigning=0
 RebootMode=N
@@ -182,9 +182,9 @@ SourceFiles0=%s
     # IExpress 有时返回 1（内部 CAB 清理告警），但会正常产出 exe；以文件是否稳定为准
     subprocess.run('iexpress /N /Q "%s"' % sed, shell=True, check=False)
     import time as _time
-    for _ in range(60):
+    for _ in range(360):
         if os.path.exists(target) and os.path.getsize(target) > 1_000_000:
-            _time.sleep(0.5)
+            _time.sleep(1)
             break
         _time.sleep(0.5)
     if os.path.exists(target):
