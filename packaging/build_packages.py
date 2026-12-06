@@ -97,6 +97,16 @@ def build_windows():
     icon_src = os.path.join(ROOT, "packaging", "installer", "labnote.ico")
     if os.path.exists(icon_src):
         shutil.copy2(icon_src, os.path.join(portable, "labnote.ico"))
+    # 桌面启动器：隐藏控制台、打开浏览器；首次启动用内置设置窗口创建账号
+    csc = r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+    if not os.path.exists(csc):
+        csc = r"C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+    launcher_src = os.path.join(ROOT, "packaging", "launcher", "LabNoteLauncher.cs")
+    launcher_out = os.path.join(portable, "LabNote.exe")
+    subprocess.run([csc, "/nologo", "/codepage:65001", "/target:winexe",
+                    "/win32icon:" + icon_src, "/out:" + launcher_out,
+                    "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll", launcher_src], check=True)
+    print("built", launcher_out)
     write_text(os.path.join(portable, "demo-labnote.bat"), """@echo off
 chcp 65001 >nul
 cd /d "%~dp0"
@@ -106,15 +116,17 @@ if errorlevel 1 pause
 """, "gbk")
     write_text(os.path.join(portable, "安装说明.txt"), """LabNote Windows 使用说明
 
-1. 双击 start-labnote.bat 启动。
-2. 第一次启动会在命令行询问：创建第一个账号（导师或学生二选一）、邮箱、显示名、密码。
-3. 启动后浏览器会自动打开 http://127.0.0.1:8765；关闭命令窗口即停止服务。
-4. 数据保存在本目录 data 文件夹，备份时整体复制该文件夹即可。
-5. 学生用邮箱注册需要先在「设置 → 服务器级设置」配置发件邮箱（QQ/163 授权码）。
-6. 忘记密码：登录页点「忘记密码」，用已验证邮箱找回；未验证邮箱请用命令行
+1. 双击桌面快捷方式或 LabNote.exe 启动；程序会在后台运行，并自动打开浏览器。
+2. 第一次启动会弹出「LabNote 首次设置」窗口：选择学生或导师、填写邮箱/显示名/密码。
+3. 浏览器地址为 http://127.0.0.1:8765；关闭浏览器不会停止服务。
+4. 退出 LabNote：右键任务栏通知区的 LabNote 图标，选择“停止服务并退出”。
+5. 数据保存在本目录 data 文件夹，备份时整体复制该文件夹即可。
+6. 学生用邮箱注册需要先在「设置 → 服务器级设置」配置发件邮箱（QQ/163 授权码）。
+7. 忘记密码：登录页点「忘记密码」，用已验证邮箱找回；未验证邮箱请用命令行
    python.exe app.py --reset-password 邮箱
-7. 演示数据：双击 demo-labnote.bat，或命令行 python.exe app.py --demo；
+8. 演示数据：双击 demo-labnote.bat，或命令行 python.exe app.py --demo；
    账号 demo-pi / demo-stu1 / demo-stu2，密码 labnote。
+9. 如启动异常，可双击 start-labnote.bat 查看命令行日志。
 """, "utf-8")
     zip_path = os.path.join(DIST, "LabNote-Windows-x64.zip")
     if os.path.exists(zip_path):

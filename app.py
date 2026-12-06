@@ -2072,11 +2072,15 @@ def ensure_db(reset=False, demo=False, ask=True):
             return
         if not one(con, "SELECT id FROM users LIMIT 1"):
             con.close()
-            if not ask:
+            if os.environ.get("LABNOTE_WEB_SETUP") == "1":
+                # 桌面启动器：不阻塞终端创建账号，先启动服务，由本机设置窗口调用 /api/bootstrap
+                con = db()
+            elif not ask:
                 print("  ✗ 还没有账号，先运行一次 python app.py 创建第一个账号")
                 raise SystemExit(1)
-            bootstrap_first_account_cli()
-            con = db()
+            else:
+                bootstrap_first_account_cli()
+                con = db()
         if reset:
             wipe_data(con)
             seed(con)
@@ -3794,6 +3798,52 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             con.close()
 
+    def _bootstrap_status(self):
+        con = db()
+        try:
+            n = one(con, "SELECT COUNT(*) AS n FROM users")["n"]
+            return self._json({"ok": True, "needs_setup": int(n) == 0,
+                               "version": APP_VERSION})
+        finally:
+            con.close()
+
+    def _bootstrap_first_account(self, b):
+        """仅限本机回环地址、仅在空库时创建第一个账号（安装器向导调用）。"""
+        ip = self.client_address[0] if self.client_address else ""
+        if ip not in ("127.0.0.1", "::1"):
+            return self._err("首次设置只允许在本机完成", 403)
+        role = str(b.get("role") or "student").strip()
+        email = normalize_email(b.get("email") or "")
+        name = str(b.get("name") or "").strip()
+        pwd = b.get("password") or ""
+        if role not in ("pi", "student"):
+            return self._err("账号类型不对")
+        if not EMAIL_RE.match(email):
+            return self._err("邮箱格式不对")
+        if not (2 <= len(name) <= 24):
+            return self._err("名字填 2–24 个字")
+        err = validate_password(pwd)
+        if err:
+            return self._err(err, 400)
+        con = db()
+        try:
+            if one(con, "SELECT id FROM users LIMIT 1"):
+                return self._err("这个部署已经有账号了，请直接登录", 409)
+            if email_taken(con, email):
+                return self._err("这个邮箱已经被使用", 400)
+            uid = create_user(con, email, name, pwd, role, email=email,
+                              consent_version=PRIVACY_VERSION, consent_at=now_str(),
+                              is_owner=1)
+            if role == "pi":
+                lid = ensure_pi_lab(con, uid, name)
+                run(con, "UPDATE users SET lab_id=? WHERE id=?", (lid, uid))
+            else:
+                _new_personal_project(con, uid)
+            self._audit(con, "bootstrap", email, True, role)
+            return self._json({"ok": True, "id": uid, "role": role, "email": email})
+        finally:
+            con.close()
+
     def _login(self, b):
         login = (b.get("username") or "").strip()
         pwd = b.get("password") or ""
@@ -4104,6 +4154,8 @@ class Handler(BaseHTTPRequestHandler):
         if p in ("/join", "/join/"):
             # 注册页和主页面是同一个单页应用，路由在前端做
             return self._static("/index.html")
+        if p == "/api/bootstrap/status":
+            return self._bootstrap_status()
         m = re.match(r"^/api/invite/([A-Za-z0-9_-]{1,64})$", p)
         if m:
             inv = get_invite(m.group(1))
@@ -4293,6 +4345,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._password_reset(b)
         if p == "/api/register/email":
             return self._register_email(b)
+        if p == "/api/bootstrap":
+            return self._bootstrap_first_account(b)
         if not self._csrf_ok():
             return self._err("请求来源不对，刷新页面再试", 403)
         u, stop = self._auth(p)

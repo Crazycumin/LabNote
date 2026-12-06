@@ -116,9 +116,10 @@ LabNote 面向高校与科研院所的实验类课题组，用于记录实验过
 
 Windows 与 Linux 安装包发布在 [GitHub Releases](https://github.com/Crazycumin/LabNote/releases)：
 
-- **Windows 10/11**：下载 `LabNote-Windows-x64-Setup.exe`，双击安装；安装包已内置 Python 运行时，无需另行安装 Python，并带有安装界面、安装位置选择、进度与错误提示。安装完成后桌面会生成快捷方式，启动时自动打开浏览器。
-- **安全提示**：安装包未使用商业代码签名证书，Windows 可能提示“未知发布者”或安全软件拦截；请选择“更多信息 → 仍要运行”，或直接使用 `LabNote-Windows-x64.zip` 解压后双击 `start-labnote.bat` 运行。
-- **Linux**：下载 `LabNote-Linux-x64.tar.gz`，解压后执行 `./start-labnote.sh`；要求系统已安装 Python 3.9 及以上。
+- **Windows 10/11**：下载 `LabNote-Windows-x64-Setup.exe`，双击安装；安装包已内置 Python 运行时，无需另行安装 Python，并带有安装界面、安装位置选择、进度与错误提示。安装完成后桌面会生成 LabNote 快捷方式；双击后程序在后台运行并自动打开浏览器，不需要留在命令行窗口。
+- **首次启动**：会弹出“LabNote 首次设置”窗口，选择学生或导师、填写邮箱、显示名与密码即可；Windows 版不经过命令行。退出程序请右键任务栏通知区的 LabNote 图标，选择“停止服务并退出”。
+- **安全提示**：安装包未使用商业代码签名证书，Windows 可能提示“未知发布者”或安全软件拦截；请选择“更多信息 → 仍要运行”，或直接使用 `LabNote-Windows-x64.zip` 解压后双击 `LabNote.exe` / `start-labnote.bat` 运行。
+- **Linux**：下载 `LabNote-Linux-x64.tar.gz`，解压后执行 `./start-labnote.sh`；要求系统已安装 Python 3.9 及以上，首次启动在终端提示创建账号。
 - 首次启动时，终端会要求创建第一个账号（导师或学生），并填写邮箱、显示名和密码。
 - 数据保存在安装目录的 `data/` 文件夹；升级安装包不会覆盖该目录，备份时整体复制即可。
 
