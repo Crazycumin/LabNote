@@ -284,7 +284,7 @@ namespace LabNoteLauncher
             Controls.Add(status);
 
             create = new Button();
-            create.Text = "创建并进入";
+            create.Text = "创建账号";
             create.SetBounds(280, 320, 180, 40);
             create.BackColor = Color.FromArgb(15, 118, 110);
             create.ForeColor = Color.White;
@@ -301,7 +301,7 @@ namespace LabNoteLauncher
             Controls.Add(cancel);
 
             Label hint = new Label();
-            hint.Text = "提示：首次设置只在本机允许；之后学生从登录页用邮箱自助注册。";
+            hint.Text = "创建完成后会打开浏览器登录页，请用刚填的邮箱和密码登录；之后学生可邮箱自助注册。";
             hint.ForeColor = Color.Gray;
             hint.SetBounds(30, 378, 500, 24);
             Controls.Add(hint);
