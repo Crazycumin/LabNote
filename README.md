@@ -118,6 +118,7 @@ Windows 与 Linux 安装包发布在 [GitHub Releases](https://github.com/Crazyc
 
 - **Windows 10/11**：下载 `LabNote-Windows-x64-Setup.exe`，双击安装；安装包已内置 Python 运行时，无需另行安装 Python，并带有安装界面、安装位置选择、进度与错误提示。安装完成后桌面会生成 LabNote 快捷方式；双击后程序在后台运行并自动打开浏览器，不需要留在命令行窗口。
 - **首次启动**：会弹出“LabNote 首次设置”窗口，选择学生或导师、填写邮箱、显示名与密码即可；Windows 版不经过命令行。退出程序请右键任务栏通知区的 LabNote 图标，选择“停止服务并退出”。
+- **演示数据**：安装后桌面同时生成“LabNote”和“LabNote 演示模式”两个快捷方式。正常模式使用自己的 `data/lab.db`，首次创建账号后是空库；演示模式使用独立的 `data/demo.db`，无需注册，直接使用 `demo-pi / labnote`、`demo-stu1 / labnote`、`demo-stu2 / labnote` 查看演示数据，不会影响正常库。
 - **安全提示**：安装包未使用商业代码签名证书，Windows 可能提示“未知发布者”或安全软件拦截；请选择“更多信息 → 仍要运行”，或直接使用 `LabNote-Windows-x64.zip` 解压后双击 `LabNote.exe` / `start-labnote.bat` 运行。
 - **权限提示**：LabNote 安装到当前用户目录，不需要管理员权限，请勿右键“以管理员身份运行”。如果浏览器提示“现有实例正在以提升的权限运行”，请点击“是”用普通权限重启，或关闭所有浏览器窗口后重新打开 LabNote。
 - **Linux**：下载 `LabNote-Linux-x64.tar.gz`，解压后执行 `./start-labnote.sh`；要求系统已安装 Python 3.9 及以上，首次启动在终端提示创建账号。

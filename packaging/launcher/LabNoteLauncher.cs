@@ -119,7 +119,18 @@ namespace LabNoteLauncher
             string python = Path.Combine(root, "python.exe");
             if (!File.Exists(python)) throw new FileNotFoundException("缺少 python.exe", python);
             Directory.CreateDirectory(Path.Combine(root, "data"));
-            ProcessStartInfo psi = new ProcessStartInfo(python, demoMode ? "app.py --demo" : "app.py");
+            ProcessStartInfo psi;
+            if (demoMode)
+            {
+                string demoDb = Path.Combine(root, "data", "demo.db");
+                bool hasDemo = File.Exists(demoDb);
+                psi = new ProcessStartInfo(python, hasDemo ? "app.py" : "app.py --demo");
+                psi.EnvironmentVariables["LABNOTE_DB"] = demoDb;
+            }
+            else
+            {
+                psi = new ProcessStartInfo(python, "app.py");
+            }
             psi.WorkingDirectory = root;
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
