@@ -10,7 +10,7 @@ echo ================================================
 echo.
 echo   数据：data\demo.db（独立演示库，不动 data\lab.db）
 echo   账号：导师 demo-pi / labnote
-echo         学生 demo-stu1 / labnote、demo-stu2 / labnote
+echo         学生 demo-stu1 / labnote、demo-stu2 / labnote、demo-stu3 / labnote
 echo   地址：本机 http://127.0.0.1:8765
 echo         手机 http://本机局域网IP:8765（同一 WiFi）
 echo.

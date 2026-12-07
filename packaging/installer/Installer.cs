@@ -285,7 +285,7 @@ namespace LabNoteSetup
             Controls.Add(installBtn);
 
             Label note = new Label();
-            note.Text = "提示：首次运行若被 Windows 安全提示拦截，请选择“更多信息 → 仍要运行”。";
+            note.Text = "提示：若被安全软件提示，请先核对下载来源与 SHA256，确认可信后再继续；无法确认时请停止运行。";
             note.ForeColor = Color.FromArgb(130, 130, 130);
             note.SetBounds(36, 488, 650, 22);
             Controls.Add(note);

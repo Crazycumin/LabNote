@@ -725,7 +725,7 @@ fieldset.field{border:0;padding:0;margin:0;min-width:0}
   <header class="top">
     <div class="brand">
       <div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6l-5.6 9.6A2 2 0 0 0 6.2 21h11.6a2 2 0 0 0 1.7-2.4L14 9V3"/><path d="M7.6 15h8.8"/></svg></div>
-      <div><h1>LabNote</h1><p class="sub" id="subTitle">本地实验工作台 · 数据不出本机</p></div>
+      <div><h1>LabNote</h1><p class="sub" id="subTitle">本地优先存储 · 不强制上传云端</p></div>
       <button class="aibtn" id="aibtn" data-act="settings">AI 关</button>
     </div>
     <div class="userline" id="userline" hidden></div>
@@ -877,7 +877,7 @@ function renderChrome(){
     // 导师视图不放这行说明：标题已经说明了，隐私边界靠接口保证，不靠文案
     st.hidden = A.view === 'pi';
     st.textContent = A.view === 'pi' ? ''
-      : (A.view === 'student' ? '本地实验工作台 · 数据不出本机' : '课题组版 · 导师 + 学生');
+      : (A.view === 'student' ? '本地优先存储 · 不强制上传云端' : '课题组版 · 导师 + 学生');
   }
 }
 

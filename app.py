@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-LabNote  ·  本地实验工作台  v0.7 · 课题组版
+LabNote  ·  本地实验工作台  v0.8.0 · 课题组版
 ======================================================
-零依赖（只用 Python 标准库）：python app.py 即可运行。
-数据全部存在本机 data/lab.db（SQLite 单文件），不上传任何服务器。
+核心功能仅依赖 Python 标准库：python app.py 即可运行；可选 OCR 需另行安装。
+结构化数据默认保存在本机 data/lab.db，附件与配置位于 data 目录；不强制上传第三方云存储。
+在线 AI、SMTP、隧道和外部备份等可选功能会按实际配置传输必要数据。
 
   python app.py                            # 启动，默认 0.0.0.0:8765
   python app.py --reset                    # 清空并重新灌入演示数据（保留账号）
-  python app.py --demo                     # 灌入多角色演示数据（1 导师 + 2 学生 + 3 课题）
+  python app.py --demo                     # 灌入多角色演示数据（1 导师 + 3 学生 + 若干课题）
   python app.py --reset-password <登录名>   # 重设某个账号的密码
 
 模型：
@@ -1470,7 +1471,7 @@ def wipe_data(con):
     con.commit()
 
 def seed_demo(con):
-    """多角色演示数据：1 导师 + 2 学生 + 3 个课题（其中一个同时下发给两人）。
+    """多角色演示数据：1 导师 + 3 学生 + 若干课题（含一份同时下发给两人）。
 
     可反复执行（`python app.py --demo`）：清空业务数据，并把这些演示账号的密码
     重置为 labnote。真实部署里请只用 --reset。
@@ -1481,8 +1482,9 @@ def seed_demo(con):
     pi_id = upsert_demo_user(con, "demo-pi", "示例导师", "labnote", "pi", "demo-pi@example.com")
     zs_id = upsert_demo_user(con, "demo-stu1", "学生甲", "labnote", "student", "demo-stu1@example.com")
     ls_id = upsert_demo_user(con, "demo-stu2", "学生乙", "labnote", "student", "demo-stu2@example.com")
+    st3_id = upsert_demo_user(con, "demo-stu3", "学生丙", "labnote", "student", "demo-stu3@example.com")
     lid = ensure_pi_lab(con, pi_id, "示例课题组")
-    run(con, "UPDATE users SET lab_id=? WHERE id IN (?,?,?)", (lid, pi_id, zs_id, ls_id))
+    run(con, "UPDATE users SET lab_id=? WHERE id IN (?,?,?,?)", (lid, pi_id, zs_id, ls_id, st3_id))
 
     today = date.today()
     d = lambda n: (today + timedelta(days=n)).isoformat()
@@ -1490,8 +1492,10 @@ def seed_demo(con):
     # 技能/标签是每个账号自己的，不再组内共享：给两个演示学生各灌一份
     tz = seed_templates(con, -zs_id)
     seed_templates(con, -ls_id)
+    seed_templates(con, -st3_id)
     seed_tags(con, -zs_id)
     seed_tags(con, -ls_id)
+    seed_tags(con, -st3_id)
 
     # ---- 课题 1：张三自己建的（有完整实验明细） ----
     p1 = _project(con, "白纹伊蚊 CYP6 基因功能验证",
@@ -1565,6 +1569,19 @@ def seed_demo(con):
     g = _goal(con, m, "克隆 CYP6 全长并测序", "running", "", 1)
     _exp(con, m, g, "CYP6 全长 PCR", "running", d(0), tz["pcr"], "PCR 扩增", TPL_PCR, done_n=2,
          results={1: "25 μL 体系", 2: "退火 58℃，条带单一"}, category="PCR 扩增")
+    # ---- 第三位学生：个人空间内的一份通用示例课题 ----
+    p4 = _project(con, "课题D", "示例课题说明（演示数据）", owner_id=st3_id,
+                  code="P-D", updated_at=stamp(4))
+    ph4 = insert(con, "INSERT INTO phases(project_id,name,seq,desc) VALUES(?,?,?,?)",
+                 (p4, "模块A", 1, "示例模块说明"))
+    g4 = _goal(con, ph4, "目标A", "running", "", 1)
+    e4 = insert(con, "INSERT INTO experiments(phase_id,goal_id,name,status,planned_date,notes,"
+                     "template_id,template_name,category) VALUES(?,?,?,?,?,?,?,?,?)",
+                (ph4, g4, "实验一", "planned", d(2), "", 0, "", "常规实验"))
+    insert(con, "INSERT INTO steps(experiment_id,seq,text,params) VALUES(?,?,?,?)",
+           (e4, 1, "步骤一：准备实验材料", '{"参数A": "10 min"}'))
+    insert(con, "INSERT INTO steps(experiment_id,seq,text,params) VALUES(?,?,?,?)",
+           (e4, 2, "步骤二：执行实验操作", '{"参数B": "5"}'))
     # ---- 统一改成通用演示命名（示例数据，不出现真实课题/学科细节） ----
     def _cn(n):
         cn = "零一二三四五六七八九"
@@ -1595,7 +1612,7 @@ def seed_demo(con):
         for i, g in enumerate(goals, 1):
             run(con, "UPDATE goals SET name=?, note='' WHERE id=?", ("目标" + _cap(i), g[0]))
 
-    for uid in (zs_id, ls_id):
+    for uid in (zs_id, ls_id, st3_id):
         exps = con.execute(
             "SELECT e.id FROM experiments e JOIN phases ph ON ph.id=e.phase_id"
             " JOIN projects p ON p.id=ph.project_id WHERE p.owner_id=?"
@@ -1623,8 +1640,8 @@ def seed_demo(con):
     for i, m in enumerate(con.execute("SELECT id FROM manuals ORDER BY id").fetchall(), 1):
         run(con, "UPDATE manuals SET title=?, brand='' WHERE id=?", ("说明书示例" + _cn(i), m[0]))
 
-    return {"pi": pi_id, "zhangsan": zs_id, "lisi": ls_id,
-            "projects": [p1, p2, p3a, p3b]}
+    return {"pi": pi_id, "zhangsan": zs_id, "lisi": ls_id, "wangwu": st3_id,
+            "projects": [p1, p2, p3a, p3b, p4]}
 
 # --------------------------------------------------------------------------
 # 迁移与启动
@@ -5733,7 +5750,7 @@ def main():
     print(f"  手机：  http://{ip}:{a.port}   （同一 WiFi）")
     print(f"  数据：  {DB_PATH}")
     if a.demo:
-        print("  演示：  demo-pi / labnote（导师）· demo-stu1 / demo-stu2 / labnote（学生）")
+        print("  演示：  demo-pi / labnote（导师）· demo-stu1 / demo-stu2 / demo-stu3 / labnote（学生）")
     print("  " + "-" * 46)
     print("  Ctrl+C 停止\n")
     try:
