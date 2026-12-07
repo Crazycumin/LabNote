@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LabNote AI 功能特别告知</title>
+<style>
+:root{--ink:#173b38;--muted:#5f7370;--line:#dce8e5;--teal:#0f766e}
+*{box-sizing:border-box}body{margin:0;background:#f6faf9;color:var(--ink);font:16px/1.9 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+main{max-width:860px;margin:0 auto;padding:34px 22px 80px}
+h1{font-size:28px;margin:0 0 6px}h2{font-size:20px;margin:30px 0 10px;padding-top:10px;border-top:1px solid var(--line)}
+p{margin:8px 0}ul{margin:8px 0 8px 22px;padding:0}li{margin:4px 0}
+.meta{color:var(--muted);font-size:14px;margin-bottom:22px}
+.note{background:#eaf6f3;border-left:4px solid var(--teal);padding:12px 16px;margin:18px 0;border-radius:4px}
+a{color:var(--teal)}.back{display:inline-block;margin-bottom:16px;text-decoration:none;font-size:14px}
+</style>
+</head>
+<body><main>
+<a class="back" href="/">← 返回 LabNote</a>
+<h1>LabNote AI 功能特别告知</h1>
+<div class="meta">版本 v1.0（演示版）｜生效日期：2026 年 12 月 7 日｜适用产品：LabNote v0.8.0</div>
+<div class="note">AI 功能默认关闭，不开启不影响基础记录功能。运营者：LabNote 项目组；联系邮箱：<a href="mailto:qx56635@163.com">qx56635@163.com</a>。本告知适用于您主动启用 AI 的场景；公开演示环境不要求使用 AI，建议使用虚构数据体验。</div>
+
+<h2>1. 哪些功能使用 AI、何时触发</h2>
+<p>只有在您主动使用以下功能时，LabNote 才会调用模型：</p>
+<ul>
+<li><strong>一句话安排：</strong>点击安排时提交当次文字及技能名称列表；失败时回退到规则解析。</li>
+<li><strong>记录解析：</strong>点击解析时提交您粘贴或从 Word/PDF 提取的文字；失败时回退到规则解析。</li>
+<li><strong>拍照识别：</strong>选择大模型识别时提交当张图片；失败时提示错误，可改用本机 OCR 或手动录入。</li>
+<li><strong>说明书提炼/翻译：</strong>点击 AI 解析或翻译时提交说明书正文；失败时保留原文。</li>
+</ul>
+
+<h2>2. 发送什么、发给谁</h2>
+<p>在线 AI 模式下，您所配置的模型服务商将收到当次输入、必要的模型参数和鉴权信息，并可能取得连接信息。LabNote 不会主动发送登录密码、整库数据或其他学生数据；请勿在输入中附带密码、验证码、API Key 等凭证。</p>
+<p>可选服务商由您在设置中配置，可能包括 DeepSeek、阿里百炼、智谱、火山方舟、硅基流动、Moonshot、MiniMax 等境内接口，或 OpenAI、Google Gemini、Anthropic Claude 等境外接口，也支持自定义接口。实际接收方、处理地点、留存和训练规则以您所选服务商的条款为准。Ollama 在部署电脑本机运行且不连接外部服务时，不因该次调用向外部传输数据。</p>
+
+<h2>3. 服务商如何处理、是否跨境</h2>
+<p>LabNote 不使用您的输入或输出训练自身模型。项目目前没有与在线模型服务商签订专门的数据处理协议；服务商可能按其条款保留信息或用于改进服务/训练，我们不能代其承诺删除或不训练。</p>
+<p>如您选择境外模型、经中转接口调用，或使用境外邮件/隧道/版本检查服务，可能涉及向境外提供个人信息。出境前应依法告知实际接收方、联系方式、目的、方式、信息种类和行权程序，并完成适用的评估、手续和单独同意；未核验的服务不得用于真实个人信息。</p>
+
+<h2>4. 请勿输入</h2>
+<ul>
+<li>人脸、证件、病历、受试者资料、可识别生物样本、遗传信息、他人隐私。</li>
+<li>涉密资料、未公开科研资料、依法禁止处理或对外提供的数据。</li>
+<li>密码、验证码、API Key 等账号凭证。</li>
+</ul>
+<p>请检查照片背景和说明书正文；有权在本地使用不等于有权向外部服务提供。</p>
+
+<h2>5. 输出与复核</h2>
+<p>AI 输出可能错误、遗漏或虚构，不保证独创性。模型返回结构化结果后，需经您人工核对确认，再由程序保存；请勿将 AI 输出冒充实测结果，或作为医疗、法律、实验安全决策的唯一依据。对外使用生成内容时，请遵守适用的标识和披露要求。</p>
+
+<h2>6. 关闭、撤回与责任</h2>
+<p>您可以在设置中关闭 AI，关闭后不再发起新调用，基础记录和规则解析仍可使用。此前已保存的记录和第三方服务商侧副本不会自动删除；您可依法提出处理请求。第三方服务可能中断、变更或收费，请妥善保管自备 Key，并确认费用和输入授权。各方依法承担相应责任。</p>
+
+<h2>7. 首次启用确认</h2>
+<div class="note">
+启用 AI 前，请确认您已阅读本告知并理解：<br>
+1）AI 输入会发送给您配置的模型服务商；<br>
+2）服务商可能保留信息或用于训练，境外接口可能涉及出境；<br>
+3）请勿发送人脸、受试者资料、他人隐私、涉密或未公开科研数据；<br>
+4）AI 输出必须人工核对，不替代实验判断。<br>
+如您不同意，请保持 AI 关闭；不开启 AI 仍可正常记录。
+</div>
+<p><a href="/legal/privacy.html">隐私政策</a> ｜ <a href="/legal/terms.html">用户服务协议</a> ｜ <a href="/">返回 LabNote</a></p>
+</main></body></html>

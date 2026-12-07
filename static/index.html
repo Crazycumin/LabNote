@@ -773,7 +773,8 @@ const A = { me:null, view:'boot', piTab:'overview', overview:null, members:null,
             invite:null, joinInfo:null, joinCode:'', signupInvite:'',
             loginErr:'', joinErr:'', signupErr:'', resetErr:'',
             ovOpen:{}, ovDetail:{} };
-const PRIVACY_VERSION = '2026-12-06';
+const PRIVACY_VERSION = '2026-12-07';
+const TERMS_VERSION = '2026-12-07';
 const FEEDBACK_MAIL = 'qx56635@163.com';
 const FEEDBACK_ISSUES = 'https://github.com/Crazycumin/LabNote/issues/new';
 
@@ -954,7 +955,7 @@ function viewLogin(){
     <p style="margin-top:12px;text-align:center">
       <button class="link" data-act="go-reset">忘记密码 / 用邮箱找回</button>
     </p>
-    <p class="legal"><button class="link" data-act="privacy">隐私说明</button> · <button class="link" data-act="open-guide">使用说明</button> · <button class="link" data-act="feedback-mail">反馈</button></p>
+    <p class="legal"><button class="link" data-act="privacy">隐私政策</button> · <button class="link" data-act="terms">用户服务协议</button> · <button class="link" data-act="open-guide">使用说明</button> · <button class="link" data-act="feedback-mail">反馈</button></p>
   </div>`;
 }
 
@@ -1030,12 +1031,21 @@ function viewSignup(){
           required minlength="6" enterkeyhint="go">
       </div>
       <div class="field">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <input type="checkbox" id="suConsent" required style="width:18px;height:18px;accent-color:#0f766e">
-          <label for="suConsent" style="font-size:12.5px;color:var(--muted)">我已阅读并同意</label>
-          <button type="button" class="link" data-act="privacy">《隐私说明》</button>
-          <span class="tip" style="margin:0">版本 ${PRIVACY_VERSION}</span>
+        <div style="display:flex;align-items:flex-start;gap:8px;margin-bottom:7px">
+          <input type="checkbox" id="suTerms" required style="width:18px;height:18px;margin-top:2px;accent-color:#0f766e">
+          <label for="suTerms" style="font-size:12.5px;color:var(--muted)">我已阅读并同意
+            <button type="button" class="link" data-act="terms">《用户服务协议》</button></label>
         </div>
+        <div style="display:flex;align-items:flex-start;gap:8px;margin-bottom:7px">
+          <input type="checkbox" id="suConsent" required style="width:18px;height:18px;margin-top:2px;accent-color:#0f766e">
+          <label for="suConsent" style="font-size:12.5px;color:var(--muted)">我已阅读并同意
+            <button type="button" class="link" data-act="privacy">《隐私政策》</button></label>
+        </div>
+        <div style="display:flex;align-items:flex-start;gap:8px">
+          <input type="checkbox" id="suAge" required style="width:18px;height:18px;margin-top:2px;accent-color:#0f766e">
+          <label for="suAge" style="font-size:12.5px;color:var(--muted)">我确认已年满 18 周岁</label>
+        </div>
+        <p class="tip" style="margin:7px 0 0">协议版本 ${TERMS_VERSION} · 隐私政策版本 ${PRIVACY_VERSION}</p>
       </div>
       <p class="errline" id="suErr" role="alert">${esc(A.signupErr)}</p>
       <button class="wide" type="submit">注册并进入</button>
@@ -1102,44 +1112,45 @@ async function sendResetCode(btn){
   }
 }
 
-/* 隐私说明：登录页底部灰字点开。正式条款由法律同学替换，这里保留技术事实。 */
+/* 法律文本：登录页/设置页打开完整页面；正式文本见 /legal/ */
 function openPrivacy(){
+  window.open('/legal/privacy.html', '_blank', 'noopener');
+}
+function openTerms(){
+  window.open('/legal/terms.html', '_blank', 'noopener');
+}
+function openAiNotice(){
+  window.open('/legal/ai.html', '_blank', 'noopener');
+}
+function termsGate(){
   $('#modalBox').innerHTML = `
-    <h1>隐私说明（草案）</h1>
-    <div class="tip" style="margin:-4px 0 10px">这是一份按实际数据流写的技术底稿，正式条款待法律审核后替换。</div>
-    <div class="privacy-body">
-      <h3>1. 我们收集什么</h3>
-      <p>注册与找回密码所用的邮箱、你填的名字、密码（只存加盐哈希，不存明文）、注册时间、邮箱验证时间。<br>
-         使用时产生的实验记录、步骤、参数、结果、标签、照片和说明书。</p>
-      <h3>2. 我们不收集什么</h3>
-      <p>不做行为统计、不埋点、不接广告 SDK、不读通讯录和相册（只有你主动选的照片会上传）。</p>
-      <h3>3. 数据存在哪里</h3>
-      <p>全部存在运行本服务的电脑上（SQLite 文件 + 本地文件夹），不上传到我们的服务器——我们没有服务器。<br>
-         API Key / SMTP 授权码用 Windows DPAPI 加密存本机；其他系统退回文件权限。密码只存加盐哈希。<br>
-         你通过加密隧道访问时，流量经过隧道服务商转发，可能记录连接元数据；数据本身不存到隧道服务商。</p>
-      <h3>4. 什么情况下数据会离开本机</h3>
-      <p>只有你主动点「AI 解析 / 一句话安排 / 拍照识别 / 说明书提炼翻译」时，<b>当次</b>提交的文字、图片或说明书正文会发给你配置的模型服务商。<br>
-         首次开启 AI 时，设置里会单独弹出使用告知并要求勾选确认。注册验证码、找回密码验证码与邮箱绑定验证码会通过部署者配置的邮箱服务发出；邮件服务商会看到收件邮箱和验证码邮件内容。除此之外不会外发任何内容。</p>
-      <h3>5. 谁能看到什么</h3>
-      <p>你的实验、步骤、结果照片只有你自己能看到（导师也不能通过产品接口查看）。<br>
-         导师能看到课题框架、目标进度、最近更新，以及成员的名字和登录名。<br>
-         技能、标签只有你自己可见、只有你能改；说明书：课题组内共享，个人空间只有你自己可见。服务器管理员在技术上仍可接触数据库，详见部署方说明。</p>
-      <h3>5.1 密码与邮箱</h3>
-      <p>修改密码需要原密码；忘记密码可用已验证邮箱接收重置验证码，重置成功后该账号所有旧登录会话失效。<br>
-         未绑定或未验证邮箱时，只能由服务器管理员在运行服务的电脑上用命令行重置密码。</p>
-      <h3>6. 保留与删除</h3>
-      <p>数据保留到删除为止。删除实验/照片/说明书会删除对应文件；删除课题/模块会连带删除下面的实验和照片。<br>
-         你可以在「设置 → 注销账号」注销：会删除你的课题、实验、步骤、结果照片、技能和标签；个人空间的说明书也会删除；<br>
-         课题组共享资料里你上传的说明书会保留，但不再显示上传者。备份中的旧副本可能保留到备份被覆盖。</p>
-      <h3>7. 第三方</h3>
-      <p>你选择的模型服务商、邮件服务商，以及隧道服务商。我们不会把数据卖给任何第三方。</p>
-      <h3>8. 联系</h3>
-      <p>数据由部署该实例的课题组或服务器管理员管理；产品建议与问题可发邮件至 ${esc(FEEDBACK_MAIL)}，或在 GitHub Issues 反馈。</p>
+    <h1>请确认法律文本</h1>
+    <p class="tip" style="margin-top:0">在使用 LabNote 前，请阅读并确认《用户服务协议》《隐私政策》以及年龄要求。</p>
+    <div class="privacy-body" style="max-height:40vh;overflow:auto">
+      <p>LabNote 是本地部署实验记录工具；公开演示仅使用虚构数据。应用内仅设导师和学生两种角色，首个账号的设置权限不代表系统管理权限。具有系统服务器权限的人员在技术上可接触底层数据，技术权限不等于合法授权。</p>
+      <p>使用邮箱账号时，邮箱、验证码、会话与安全日志用于登录、验证、找回密码和防滥用；您可以使用个人空间，也可以选择不开启 AI。</p>
+      <p>完整规则见 <button type="button" class="link" data-act="privacy">《隐私政策》</button> 与 <button type="button" class="link" data-act="terms">《用户服务协议》</button>。</p>
     </div>
-    <div class="btns"><button class="ghost" data-act="close-modal">知道了</button></div>`;
+    <div class="field" style="margin-top:10px">
+      <div style="display:flex;align-items:flex-start;gap:8px;margin-bottom:8px">
+        <input type="checkbox" id="tgTerms" style="width:18px;height:18px;margin-top:2px;accent-color:#0f766e">
+        <label for="tgTerms" style="font-size:13px;color:var(--muted)">我已阅读并同意《用户服务协议》</label>
+      </div>
+      <div style="display:flex;align-items:flex-start;gap:8px;margin-bottom:8px">
+        <input type="checkbox" id="tgPrivacy" style="width:18px;height:18px;margin-top:2px;accent-color:#0f766e">
+        <label for="tgPrivacy" style="font-size:13px;color:var(--muted)">我已阅读并同意《隐私政策》</label>
+      </div>
+      <div style="display:flex;align-items:flex-start;gap:8px">
+        <input type="checkbox" id="tgAge" style="width:18px;height:18px;margin-top:2px;accent-color:#0f766e">
+        <label for="tgAge" style="font-size:13px;color:var(--muted)">我确认已年满 18 周岁</label>
+      </div>
+    </div>
+    <p class="errline" id="tgErr" role="alert"></p>
+    <div class="btns"><button type="button" class="primary" data-act="accept-terms">同意并继续</button></div>`;
   openModal();
   $('#modal').dataset.lock = '1';
 }
+
 
 /* ---------- 新手引导 ---------- */
 const TOUR_STEPS = {
@@ -1157,7 +1168,7 @@ const TOUR_STEPS = {
     {sel:'[data-tab="search"]', tab:'today', title:'检索',
      text:'通过多种方式快速检索实验结果。'},
     {sel:'#aibtn', tab:'today', title:'设置',
-     text:'改密码、隐私说明、AI 设置都在这。右上角随时可以退出。'}
+     text:'改密码、隐私政策、用户服务协议、AI 设置都在这。右上角随时可以退出。'}
   ],
   pi: [
     {sel:'.pitop .main', title:'先下发课题',
@@ -1324,7 +1335,7 @@ function openGuide(){
         <li>技能、标签只有你自己可见、只有你能改；说明书课题组内共享，个人空间只有你自己可见。</li>
         <li>导师看不到实验、步骤和结果照片；服务器管理员技术上仍可接触数据库。</li>
         <li>API Key / SMTP 授权码用 Windows DPAPI 加密存本机；密码只存加盐哈希。</li>
-        <li>首次开启 AI 会单独弹告知并要求勾选；注册时要勾选同意《隐私说明》。</li>
+        <li>首次开启 AI 会单独弹告知并要求勾选；注册时要勾选同意《用户服务协议》《隐私政策》并确认年满 18 周岁。</li>
         <li>设置 →「注销账号」会删除你的课题、照片、技能和标签；组内共享的说明书保留但去标识。</li>
         <li>断网时输入会先存本机草稿，联网后恢复，不会丢字。</li>
       </ul>
@@ -1487,7 +1498,7 @@ function viewJoin(){
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <input type="checkbox" id="jnConsent" required style="width:18px;height:18px;accent-color:#0f766e">
           <label for="jnConsent" style="font-size:12.5px;color:var(--muted)">我已阅读并同意</label>
-          <button type="button" class="link" data-act="privacy">《隐私说明》</button>
+          <button type="button" class="link" data-act="privacy">《隐私政策》</button>
           <span class="tip" style="margin:0">版本 ${PRIVACY_VERSION}</span>
         </div>
       </div>
@@ -3133,6 +3144,7 @@ function renderSettings(){
       <p class="tip" id="emTip" style="margin:6px 0 0" role="status" aria-live="polite"></p>
     </fieldset>
     <div class="tip" style="margin:-4px 0 10px">决定「上传记录」和「一句话安排」要不要用大模型。关掉也能用，走规则解析。</div>
+    ${A.me && A.me.demo_mode ? `<div class="tip" style="margin:-4px 0 10px;background:#fff7ed;border-left:3px solid #f59e0b;padding:8px 10px">当前是公开演示环境：AI 与服务器级设置已关闭。<button type="button" class="link" data-act="ai-notice">查看 AI 告知</button>；如需体验 AI，请使用本地安装版并配置自己的 Key。</div>` : ''}
     <fieldset class="setfields">
     <div class="modes">
       <button class="${c.mode==='off'?'on':''}" data-act="set-mode" data-mode="off">关闭</button>
@@ -3141,7 +3153,7 @@ function renderSettings(){
     </div>
     ${c.mode!=='off' ? (c.ai_consent
       ? `<div class="tip" style="margin:8px 0 0">AI 使用告知已确认${c.ai_consent_at ? '（' + esc(c.ai_consent_at) + '）' : ''}。</div>`
-      : `<div class="danger-note">开启 AI 后，当次文字/图片/说明书正文会发给你选择的服务商，可能出境；服务商可能记录、保留、用于改进服务。不要输入人脸、健康、生物样本、未公开科研数据等敏感信息。</div>
+      : `<div class="danger-note">开启 AI 后，当次文字/图片/说明书正文会发给你选择的服务商，可能出境；服务商可能记录、保留、用于改进服务。不要输入人脸、健康、生物样本、未公开科研数据等敏感信息。<button type="button" class="link" data-act="ai-notice">查看完整 AI 告知</button></div>
          <div class="field"><div style="display:flex;align-items:flex-start;gap:8px">
            <input type="checkbox" id="sAiConsent" required style="width:18px;height:18px;margin-top:2px;accent-color:#0f766e">
            <label for="sAiConsent" style="font-size:12.5px;color:var(--muted);line-height:1.5">我已阅读并同意上述 AI 使用告知</label>
@@ -3232,7 +3244,8 @@ function renderSettings(){
     <div style="margin-top:8px;display:flex;gap:16px;justify-content:center;flex-wrap:wrap">
       <button class="link" data-act="open-guide">使用说明</button>
       <button class="link" data-act="tour-restart">重看新手引导</button>
-      <button class="link" data-act="privacy">隐私说明</button>
+      <button class="link" data-act="privacy">隐私政策</button>
+      <button class="link" data-act="terms">用户服务协议</button>
     </div>
     <div style="margin-top:8px;text-align:center"><button class="link" data-act="close-modal">关闭</button></div>`;
 }
@@ -4275,6 +4288,20 @@ document.addEventListener('click', async ev=>{
     if(act==='send-code'){ await sendSignupCode(el); return; }
 if(act==='send-reset-code'){ await sendResetCode(el); return; }
     if(act==='privacy'){ openPrivacy(); return; }
+    if(act==='terms'){ openTerms(); return; }
+    if(act==='ai-notice'){ openAiNotice(); return; }
+    if(act==='accept-terms'){
+      const terms=!!(($('#tgTerms')||{}).checked), privacy=!!(($('#tgPrivacy')||{}).checked), age=!!(($('#tgAge')||{}).checked);
+      const err=$('#tgErr');
+      if(!terms||!privacy||!age){ if(err) err.textContent='请勾选全部确认项'; return; }
+      try{
+        await api('/api/accept-terms',{method:'POST',body:JSON.stringify({
+          consent:true, consent_version:PRIVACY_VERSION,
+          terms:true, terms_version:TERMS_VERSION, age:true})});
+        location.reload();
+      }catch(e){ if(err) err.textContent=e.message; }
+      return;
+    }
     if(act==='send-email-code'){ await sendAccountEmailCode(el); return; }
     if(act==='bind-email'){ await bindAccountEmail(el); return; }
     if(act==='check-update'){ await checkUpdate(false); return; }
@@ -4966,9 +4993,19 @@ document.addEventListener('submit', async ev=>{
     const btn = f.querySelector('button[type="submit"]');
     const err = $('#suErr');
     err.textContent = '';
+    if(!(($('#suTerms') || {}).checked)){
+      err.textContent = '请先阅读并同意《用户服务协议》';
+      const el = $('#suTerms'); if(el) el.focus();
+      return;
+    }
     if(!(($('#suConsent') || {}).checked)){
-      err.textContent = '请先勾选同意《隐私说明》';
+      err.textContent = '请先阅读并同意《隐私政策》';
       const el = $('#suConsent'); if(el) el.focus();
+      return;
+    }
+    if(!(($('#suAge') || {}).checked)){
+      err.textContent = '请确认您已年满 18 周岁';
+      const el = $('#suAge'); if(el) el.focus();
       return;
     }
     if(btn) btn.disabled = true;
@@ -4981,7 +5018,8 @@ document.addEventListener('submit', async ev=>{
       await api('/api/register/email',{method:'POST',body:JSON.stringify({
         email:$('#suMail').value.trim(), code:$('#suCode').value.trim(),
         name:$('#suName').value.trim(), password:$('#suPwd').value, invite,
-        consent:true, consent_version:PRIVACY_VERSION})});
+        consent:true, consent_version:PRIVACY_VERSION,
+        terms:true, terms_version:TERMS_VERSION, age:true})});
       location.href = '/';
     }catch(e){
       err.textContent = e.message; if(btn) btn.disabled = false;
@@ -4994,7 +5032,7 @@ document.addEventListener('submit', async ev=>{
     const err = $('#jnErr');
     err.textContent = '';
     if(!(($('#jnConsent') || {}).checked)){
-      err.textContent = '请先勾选同意《隐私说明》';
+      err.textContent = '请先阅读并同意《隐私政策》';
       const el = $('#jnConsent'); if(el) el.focus();
       return;
     }
@@ -5082,6 +5120,11 @@ async function boot(){
   try{
     A.me = await api('/api/me');
     A.view = A.me.role === 'pi' ? 'pi' : 'student';
+    if(A.me.needs_terms){
+      renderChrome();
+      termsGate();
+      return;
+    }
   }catch(e){
     A.me = null; A.view = 'login';
   }

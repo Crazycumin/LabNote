@@ -67,7 +67,10 @@ MEDIA_MAX_BYTES = 8 * 1024 * 1024
 _SECRET_PREFIX = "dpapi:"
 _SECRET_WARNED = False
 DEBUG_CODES = os.environ.get("LABNOTE_DEBUG_CODES") == "1"
-PRIVACY_VERSION = "2026-12-06"
+DEMO_MODE = os.environ.get("LABNOTE_DEMO_MODE") == "1"
+PRIVACY_VERSION = "2026-12-07"
+TERMS_VERSION = "2026-12-07"
+AI_NOTICE_VERSION = "2026-12-07"
 APP_VERSION = "0.8.0"
 UPDATE_INFO_URL = "https://cdn.jsdelivr.net/gh/Crazycumin/LabNote@main/version.json"
 
@@ -251,6 +254,9 @@ CREATE TABLE IF NOT EXISTS users(
   is_owner INTEGER NOT NULL DEFAULT 0,
   email    TEXT DEFAULT '',
   email_verified_at TEXT DEFAULT '',
+  terms_version TEXT DEFAULT '',
+  terms_at TEXT DEFAULT '',
+  age_confirmed INTEGER NOT NULL DEFAULT 0,
   consent_version TEXT DEFAULT '',
   consent_at      TEXT DEFAULT '',
   created  TEXT DEFAULT (datetime('now','localtime'))
@@ -463,19 +469,27 @@ def normalize_email(s):
 
 def create_user(con, username, name, password, role="student", active=1,
                 consent_version="", consent_at="", email="", email_verified_at="",
-                is_owner=0):
+                is_owner=0, terms_version="", terms_at="", age_confirmed=0):
     salt, h = make_password(password)
     return insert(con, "INSERT INTO users(username,name,role,pwd_hash,salt,active,"
-                       "consent_version,consent_at,email,email_verified_at,is_owner) "
-                       "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                       "consent_version,consent_at,email,email_verified_at,is_owner,"
+                       "terms_version,terms_at,age_confirmed) "
+                       "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                   (username, name, role, h, salt, active, consent_version, consent_at,
-                   normalize_email(email), email_verified_at or "", 1 if is_owner else 0))
+                   normalize_email(email), email_verified_at or "", 1 if is_owner else 0,
+                   terms_version or "", terms_at or "", 1 if age_confirmed else 0))
 
 def check_consent(b):
     if b.get("consent") is not True:
-        return "请先勾选同意《隐私说明》"
+        return "请先阅读并同意《隐私政策》"
     if str(b.get("consent_version") or "") != PRIVACY_VERSION:
-        return "隐私说明版本不对，刷新页面再试"
+        return "隐私政策版本不对，刷新页面再试"
+    if b.get("terms") is not True:
+        return "请先阅读并同意《用户服务协议》"
+    if str(b.get("terms_version") or "") != TERMS_VERSION:
+        return "用户服务协议版本不对，刷新页面再试"
+    if b.get("age") is not True:
+        return "请确认您已年满 18 周岁"
     return ""
 
 def user_by_name(con, username):
@@ -510,11 +524,14 @@ def check_pwd(user, pwd):
         return False
 
 def public_user(u):
+    tv = (u["terms_version"] if "terms_version" in u.keys() else "") or ""
+    age = int((u["age_confirmed"] if "age_confirmed" in u.keys() else 0) or 0)
     out = {"id": u["id"], "username": u["username"], "name": u["name"], "role": u["role"],
            "lab_id": (u["lab_id"] if "lab_id" in u.keys() else 0) or 0,
            "email": (u["email"] if "email" in u.keys() else "") or "",
            "email_verified": bool((u["email_verified_at"] if "email_verified_at" in u.keys() else "") or ""),
-           "is_owner": bool((u["is_owner"] if "is_owner" in u.keys() else 0) or 0)}
+           "is_owner": bool((u["is_owner"] if "is_owner" in u.keys() else 0) or 0),
+           "needs_terms": (tv != TERMS_VERSION or not age)}
     return out
 
 def create_session(con, user_id):
@@ -1426,14 +1443,15 @@ def upsert_demo_user(con, username, name, password, role, email=""):
     email = normalize_email(email)
     if u:
         run(con, "UPDATE users SET username=?, name=?, role=?, pwd_hash=?, salt=?, active=1,"
-                 " email=?, email_verified_at=? WHERE id=?",
-            (username, name, role, h, salt, email, now_str(), u["id"]))
+                 " email=?, email_verified_at=?, terms_version=?, terms_at=?, age_confirmed=1 WHERE id=?",
+            (username, name, role, h, salt, email, now_str(), TERMS_VERSION, now_str(), u["id"]))
         if role == "pi" and not one(con, "SELECT id FROM users WHERE is_owner=1"):
             run(con, "UPDATE users SET is_owner=1 WHERE id=?", (u["id"],))
         run(con, "DELETE FROM sessions WHERE user_id=?", (u["id"],))
         return u["id"]
     return create_user(con, username, name, password, role, email=email,
-                       email_verified_at=now_str(),
+                       email_verified_at=now_str(), terms_version=TERMS_VERSION,
+                       terms_at=now_str(), age_confirmed=1,
                        is_owner=1 if role == "pi" and not one(con, "SELECT id FROM users WHERE is_owner=1") else 0)
 
 def wipe_data(con):
@@ -1649,6 +1667,13 @@ def migrate(con):
         if name not in ucols:
             con.execute(f"ALTER TABLE users ADD COLUMN {name} TEXT DEFAULT ''")
             added.append("users." + name)
+    for name in ("terms_version", "terms_at"):
+        if name not in ucols:
+            con.execute(f"ALTER TABLE users ADD COLUMN {name} TEXT DEFAULT ''")
+            added.append("users." + name)
+    if "age_confirmed" not in ucols:
+        con.execute("ALTER TABLE users ADD COLUMN age_confirmed INTEGER NOT NULL DEFAULT 0")
+        added.append("users.age_confirmed")
     if "is_owner" not in ucols:
         con.execute("ALTER TABLE users ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0")
         added.append("users.is_owner")
@@ -1985,6 +2010,7 @@ def cli_create_pi():
         _, email, name, pwd = got
         uid = create_user(con, email, name, pwd, "pi", email=email,
                           consent_version=PRIVACY_VERSION, consent_at=now_str(),
+                          terms_version=TERMS_VERSION, terms_at=now_str(), age_confirmed=1,
                           is_owner=1 if not one(con, "SELECT id FROM users WHERE is_owner=1") else 0)
         lid = ensure_pi_lab(con, uid, name)
         run(con, "UPDATE users SET lab_id=? WHERE id=?", (lid, uid))
@@ -2004,7 +2030,8 @@ def cli_create_account():
             return 1
         _, email, name, pwd = got
         uid = create_user(con, email, name, pwd, "student", email=email,
-                          consent_version=PRIVACY_VERSION, consent_at=now_str())
+                          consent_version=PRIVACY_VERSION, consent_at=now_str(),
+                          terms_version=TERMS_VERSION, terms_at=now_str(), age_confirmed=1)
         _new_personal_project(con, uid)
         con.commit()
         print(f"\n  ✓ 学生账号已建立：{email}")
@@ -3778,6 +3805,8 @@ class Handler(BaseHTTPRequestHandler):
                         lab_id = inviter["lab_id"]
             uid = create_user(con, email, name, pwd, "student",
                               consent_version=PRIVACY_VERSION, consent_at=now_str(),
+                              terms_version=TERMS_VERSION, terms_at=now_str(),
+                              age_confirmed=1,
                               email=email, email_verified_at=now_str())
             if lab_id:
                 run(con, "UPDATE users SET lab_id=? WHERE id=?", (lab_id, uid))
@@ -3803,6 +3832,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             n = one(con, "SELECT COUNT(*) AS n FROM users")["n"]
             return self._json({"ok": True, "needs_setup": int(n) == 0,
+                               "demo_mode": DEMO_MODE,
                                "version": APP_VERSION})
         finally:
             con.close()
@@ -3825,6 +3855,9 @@ class Handler(BaseHTTPRequestHandler):
         err = validate_password(pwd)
         if err:
             return self._err(err, 400)
+        err = check_consent(b)
+        if err:
+            return self._err(err, 400)
         con = db()
         try:
             if one(con, "SELECT id FROM users LIMIT 1"):
@@ -3833,7 +3866,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._err("这个邮箱已经被使用", 400)
             uid = create_user(con, email, name, pwd, role, email=email,
                               consent_version=PRIVACY_VERSION, consent_at=now_str(),
-                              is_owner=1)
+                              terms_version=TERMS_VERSION, terms_at=now_str(),
+                              age_confirmed=1, is_owner=1)
             if role == "pi":
                 lid = ensure_pi_lab(con, uid, name)
                 run(con, "UPDATE users SET lab_id=? WHERE id=?", (lid, uid))
@@ -4025,6 +4059,17 @@ class Handler(BaseHTTPRequestHandler):
                            "notes": info.get("notes") or "",
                            "url": info.get("url") or "https://github.com/Crazycumin/LabNote/releases"})
 
+    def _accept_terms(self, con, u, b):
+        err = check_consent(b)
+        if err:
+            return self._err(err, 400)
+        now = now_str()
+        run(con, "UPDATE users SET consent_version=?, consent_at=?, terms_version=?,"
+                 " terms_at=?, age_confirmed=1 WHERE id=?",
+            (PRIVACY_VERSION, now, TERMS_VERSION, now, u["id"]))
+        self._audit(con, "terms-accept", u["email"] or u["username"], True)
+        return self._json(dict(public_user(u), ok=True))
+
     def _change_password(self, con, u, b):
         old = b.get("old") or ""
         new = b.get("new") or ""
@@ -4169,6 +4214,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/me":
             out = dict(public_user(u), ok=True)
             out["version"] = APP_VERSION
+            out["demo_mode"] = DEMO_MODE
             con = db()
             try:
                 out["lab_name"] = lab_name(con, out.get("lab_id") or 0)
@@ -4364,6 +4410,9 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/password":
                 return self._change_password(con, u, b)
 
+            if p == "/api/accept-terms":
+                return self._accept_terms(con, u, b)
+
             if p == "/api/account/email-code":
                 return self._account_email_code(con, u, b)
 
@@ -4526,6 +4575,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "source": "ai", "engine": "vision"})
 
             if p == "/api/ai/models":
+                if DEMO_MODE:
+                    return self._err("演示环境不开放 AI；请在本地安装版体验。", 403)
                 # 纯本地：问 Ollama 要本机模型列表（GET {base}/api/tags）
                 if b.get("ollama"):
                     obase = str(b.get("ollama_base") or "").strip().rstrip("/")
@@ -4562,6 +4613,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"models": ids, "count": len(ids)})
 
             if p == "/api/settings":
+                if DEMO_MODE:
+                    return self._err("演示环境不开放 AI 与服务器级设置；如需体验 AI，请在本地安装版中配置您自己的 Key。", 403)
                 # ---- AI 设置：每个账号自己一份 ----
                 ai_fields = {}
                 for k in ("mode", "api_base", "model", "ollama_base", "ollama_model"):
@@ -4605,6 +4658,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(cfg_public(u["id"], con))
 
             if p == "/api/ai/test":
+                if DEMO_MODE:
+                    return self._err("演示环境不开放 AI；请在本地安装版体验。", 403)
                 if not ai_consent_ok(con, u):
                     return self._err("请先在设置里阅读并确认 AI 使用告知", 428)
                 try:

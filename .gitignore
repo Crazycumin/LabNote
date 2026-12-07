@@ -24,13 +24,10 @@ Thumbs.db
 
 # 比赛 / 法务 / 内部工作材料，不随开源仓库发布
 defense/
-legal/
+/legal/
 docs/defense/
 AGENTS.md
 tools/
 
 dist/
-
-
 packaging/installer/payload.zip
-

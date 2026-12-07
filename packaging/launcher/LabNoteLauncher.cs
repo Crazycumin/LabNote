@@ -271,12 +271,15 @@ namespace LabNoteLauncher
         TextBox pwd;
         Label status;
         Button create;
+        CheckBox cbTerms;
+        CheckBox cbPrivacy;
+        CheckBox cbAge;
 
         public SetupForm(string baseUrl)
         {
             this.baseUrl = baseUrl;
             Text = "LabNote 首次设置";
-            ClientSize = new Size(560, 430);
+            ClientSize = new Size(560, 500);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -317,15 +320,40 @@ namespace LabNoteLauncher
             Label l3 = new Label(); l3.Text = "密码（至少 6 位）"; l3.SetBounds(280, 184, 180, 24); Controls.Add(l3);
             pwd = new TextBox(); pwd.UseSystemPasswordChar = true; pwd.SetBounds(280, 210, 250, 28); Controls.Add(pwd);
 
+            cbTerms = new CheckBox();
+            cbTerms.Text = "我已阅读并同意《用户服务协议》";
+            cbTerms.SetBounds(30, 248, 250, 24);
+            Controls.Add(cbTerms);
+            LinkLabel termsLink = new LinkLabel();
+            termsLink.Text = "查看协议";
+            termsLink.SetBounds(286, 248, 120, 24);
+            termsLink.LinkClicked += delegate { try { Process.Start(baseUrl + "/legal/terms.html"); } catch { } };
+            Controls.Add(termsLink);
+
+            cbPrivacy = new CheckBox();
+            cbPrivacy.Text = "我已阅读并同意《隐私政策》";
+            cbPrivacy.SetBounds(30, 276, 250, 24);
+            Controls.Add(cbPrivacy);
+            LinkLabel privacyLink = new LinkLabel();
+            privacyLink.Text = "查看隐私政策";
+            privacyLink.SetBounds(286, 276, 140, 24);
+            privacyLink.LinkClicked += delegate { try { Process.Start(baseUrl + "/legal/privacy.html"); } catch { } };
+            Controls.Add(privacyLink);
+
+            cbAge = new CheckBox();
+            cbAge.Text = "我确认已年满 18 周岁";
+            cbAge.SetBounds(30, 304, 300, 24);
+            Controls.Add(cbAge);
+
             status = new Label();
             status.Text = "";
             status.ForeColor = Color.Firebrick;
-            status.SetBounds(30, 254, 500, 40);
+            status.SetBounds(30, 334, 500, 40);
             Controls.Add(status);
 
             create = new Button();
             create.Text = "创建账号";
-            create.SetBounds(280, 320, 180, 40);
+            create.SetBounds(280, 382, 180, 40);
             create.BackColor = Color.FromArgb(15, 118, 110);
             create.ForeColor = Color.White;
             create.FlatStyle = FlatStyle.Flat;
@@ -336,14 +364,14 @@ namespace LabNoteLauncher
 
             Button cancel = new Button();
             cancel.Text = "取消";
-            cancel.SetBounds(470, 320, 80, 40);
+            cancel.SetBounds(470, 382, 80, 40);
             cancel.Click += delegate { Close(); };
             Controls.Add(cancel);
 
             Label hint = new Label();
             hint.Text = "创建完成后会打开浏览器登录页，请用刚填的邮箱和密码登录；之后学生可邮箱自助注册。";
             hint.ForeColor = Color.Gray;
-            hint.SetBounds(30, 378, 500, 24);
+            hint.SetBounds(30, 440, 500, 24);
             Controls.Add(hint);
             AcceptButton = create;
         }
@@ -356,13 +384,18 @@ namespace LabNoteLauncher
             if (!mail.Contains("@") || !mail.Contains(".")) { status.Text = "请填写正确的邮箱"; email.Focus(); return; }
             if (display.Length < 2 || display.Length > 24) { status.Text = "显示名填 2–24 个字"; name.Focus(); return; }
             if (pass.Length < 6) { status.Text = "密码至少 6 位"; pwd.Focus(); return; }
+            if (!cbTerms.Checked) { status.Text = "请先阅读并同意《用户服务协议》"; cbTerms.Focus(); return; }
+            if (!cbPrivacy.Checked) { status.Text = "请先阅读并同意《隐私政策》"; cbPrivacy.Focus(); return; }
+            if (!cbAge.Checked) { status.Text = "请确认已年满 18 周岁"; cbAge.Focus(); return; }
             create.Enabled = false;
             status.Text = "正在创建账号…";
             try
             {
                 string body = "{\"role\":\"" + (role.SelectedIndex == 1 ? "pi" : "student") +
                     "\",\"email\":\"" + Esc(mail) + "\",\"name\":\"" + Esc(display) +
-                    "\",\"password\":\"" + Esc(pass) + "\"}";
+                    "\",\"password\":\"" + Esc(pass) +
+                    "\",\"consent\":true,\"consent_version\":\"2026-12-07\"" +
+                    ",\"terms\":true,\"terms_version\":\"2026-12-07\",\"age\":true}";
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(baseUrl + "/api/bootstrap");
                 req.Proxy = null;
                 req.Method = "POST";
