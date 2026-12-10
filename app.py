@@ -3770,9 +3770,10 @@ class Handler(BaseHTTPRequestHandler):
         peer = (self.client_address[0] if self.client_address else "")[:60]
         if peer not in ("127.0.0.1", "::1"):
             return peer
+        cf = (self.headers.get("CF-Connecting-IP") or "").strip()
+        if cf:
+            return cf[:60]
         xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-        if not xff:
-            xff = (self.headers.get("CF-Connecting-IP") or "").strip()
         return (xff or peer)[:60]
 
     def _csrf_ok(self):
