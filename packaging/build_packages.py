@@ -118,15 +118,15 @@ if errorlevel 1 pause
 
 1. 双击桌面快捷方式或 LabNote.exe 启动；程序会在后台运行，并自动打开浏览器。
 2. 第一次启动会弹出「LabNote 首次设置」窗口：选择学生或导师、填写邮箱/显示名/密码。
-3. 浏览器地址为 http://127.0.0.1:8765；关闭浏览器不会停止服务。
+3. 浏览器会自动打开；桌面启动器使用随机本机回环端口，不固定 8765，也不需要手动填端口。
 4. 退出 LabNote：右键任务栏通知区的 LabNote 图标，选择“停止服务并退出”。
 5. 数据保存在本目录 data 文件夹，备份时整体复制该文件夹即可。
 6. 学生用邮箱注册需要先在「设置 → 服务器级设置」配置发件邮箱（QQ/163 授权码）。
 7. 忘记密码：登录页点「忘记密码」，用已验证邮箱找回；未验证邮箱请用命令行
    python.exe app.py --reset-password 邮箱
 8. 演示数据：双击 demo-labnote.bat，或命令行 python.exe app.py --demo；
-   账号 demo-pi / demo-stu1 / demo-stu2，密码 labnote。
-9. 如启动异常，可双击 start-labnote.bat 查看命令行日志。
+   账号 demo-pi / demo-stu1 / demo-stu2 / demo-stu3，密码 labnote。
+9. 如启动异常，可双击 start-labnote.bat 查看命令行日志；它会使用固定 8765 端口。
 """, "utf-8")
     zip_path = os.path.join(DIST, "LabNote-Windows-x64.zip")
     if os.path.exists(zip_path):
@@ -176,7 +176,7 @@ def build_linux():
   ./start-labnote.sh
 浏览器打开 http://127.0.0.1:8765；数据保存在当前目录 data/。
 学生邮箱注册需要先在「设置 → 服务器级设置」配置 SMTP 发件邮箱。
-演示模式：python3 app.py --demo（demo-pi/demo-stu1/demo-stu2，密码 labnote）。
+演示模式：python3 app.py --demo（demo-pi / demo-stu1 / demo-stu2 / demo-stu3，密码 labnote）。
 """, "utf-8")
     tar_path = os.path.join(DIST, "LabNote-Linux-x64.tar.gz")
     if os.path.exists(tar_path):
