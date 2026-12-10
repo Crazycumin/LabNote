@@ -28,6 +28,7 @@ import ctypes
 import getpass
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -63,17 +64,25 @@ DB_PATH = os.environ.get("LABNOTE_DB") or os.path.join(DATA_DIR, "lab.db")
 # 图片/附件放数据库旁边（测试库在 .run/ 时就落在 .run/media，不污染 data/）
 MEDIA_DIR = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "media")
 MEDIA_MAX_BYTES = 8 * 1024 * 1024
+# 请求体上限：匿名端点先收紧，认证后的上传再放宽；任何路径都不再无限读取。
+ANON_BODY_BYTES = 256 * 1024
+MAX_BODY_BYTES = 96 * 1024 * 1024
 
 # ---- 敏感配置：Windows 用 DPAPI 加密；其他平台退回文件权限 ----
 _SECRET_PREFIX = "dpapi:"
 _SECRET_WARNED = False
 DEBUG_CODES = os.environ.get("LABNOTE_DEBUG_CODES") == "1"
-DEMO_MODE = os.environ.get("LABNOTE_DEMO_MODE") == "1"
+DEMO_MODE = os.environ.get("LABNOTE_DEMO_MODE") == "1" or "--demo" in sys.argv
+SETUP_TOKEN = (os.environ.get("LABNOTE_SETUP_TOKEN") or "").strip()
 PRIVACY_VERSION = "2026-12-07"
 TERMS_VERSION = "2026-12-07"
 AI_NOTICE_VERSION = "2026-12-07"
 APP_VERSION = "0.8.0"
 UPDATE_INFO_URL = "https://cdn.jsdelivr.net/gh/Crazycumin/LabNote@main/version.json"
+
+
+class BodyTooLarge(Exception):
+    pass
 
 
 def _secret_warn(msg):
@@ -345,6 +354,10 @@ def hash_pwd(pwd, salt_hex):
 def make_password(pwd):
     salt = secrets.token_bytes(16).hex()
     return salt, hash_pwd(pwd, salt)
+
+# 登录失败分支也跑一次同等成本的 PBKDF2，避免用响应时间枚举账号。
+_DUMMY_SALT = "00" * 16
+_DUMMY_HASH = hash_pwd("labnote-dummy", _DUMMY_SALT)
 
 def validate_username(s):
     if not (s or "").strip():
@@ -3142,12 +3155,48 @@ def ai_consent_ok(con, u):
     mine = load_user_ai(con, u["id"])
     return bool(mine and mine.get("ai_consent_at"))
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code,
+                                     "不允许重定向到其他地址", headers, fp)
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirect)
+
+def safe_ai_base(raw, allow_loopback=False):
+    """只允许公网 http(s) 地址；Ollama 额外允许本机回环，拒绝内网/元数据地址。"""
+    u = urllib.parse.urlsplit(str(raw or "").strip())
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return ""
+    if u.username or u.password:
+        return ""
+    try:
+        infos = socket.getaddrinfo(u.hostname, None)
+    except Exception:
+        return ""
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return ""
+        if ip.is_loopback:
+            if allow_loopback:
+                continue
+            return ""
+        if (ip.is_private or ip.is_link_local or ip.is_reserved or
+                ip.is_multicast or ip.is_unspecified):
+            return ""
+    return str(raw).strip()
+
+def _ai_open(req, timeout):
+    return _NO_REDIRECT_OPENER.open(req, timeout=timeout)
+
+
 def _ai_post(url, body, headers, timeout):
     """发一次请求。把服务端的原话带回来，否则用户只看到一句 HTTP 400。"""
     req = urllib.request.Request(url, data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
                                  headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _ai_open(req, timeout) as r:
             return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         detail = ""
@@ -3179,7 +3228,7 @@ def list_models(base, key):
         req = urllib.request.Request(url, headers={
             "Authorization": "Bearer " + key, "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with _ai_open(req, 15) as r:
                 data = json.loads(r.read().decode("utf-8", "replace"))
         except urllib.error.HTTPError as e:
             detail = ""
@@ -3231,6 +3280,8 @@ def ai_json(system, user, timeout=None, image=None, mime="image/jpeg", images=No
         key = cfg.get("api_key") or ""
         if not key:
             raise AIError("没填 API Key")
+        if not safe_ai_base(cfg.get("api_base") or ""):
+            raise AIError("API 地址不安全或不可达，请在设置里填写公网 http(s) 地址")
         url = (cfg.get("api_base") or "").rstrip("/") + "/chat/completions"
         if imgs:
             content = [{"type": "text", "text": user}]
@@ -3248,6 +3299,8 @@ def ai_json(system, user, timeout=None, image=None, mime="image/jpeg", images=No
         }
         headers = {"Content-Type": "application/json", "Authorization": "Bearer " + key}
     else:
+        if not safe_ai_base(cfg.get("ollama_base") or "http://127.0.0.1:11434", allow_loopback=True):
+            raise AIError("Ollama 地址只能是本机回环地址（127.0.0.1/localhost）")
         url = (cfg.get("ollama_base") or "http://127.0.0.1:11434").rstrip("/") + "/api/chat"
         msg = {"role": "user", "content": user}
         if imgs:
@@ -3593,6 +3646,8 @@ def lan_ip():
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "LabNote/0.6"
+    # 卡住不发的请求不能无限占住一个线程。
+    timeout = 30
 
     def log_message(self, fmt, *args):
         pass
@@ -3624,12 +3679,24 @@ class Handler(BaseHTTPRequestHandler):
     def _err(self, msg, code=400):
         self._json({"error": msg}, code)
 
-    def _body(self):
-        n = int(self.headers.get("Content-Length") or 0)
+    def _body(self, max_bytes=MAX_BODY_BYTES):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            raise BodyTooLarge()
+        if n < 0:
+            raise BodyTooLarge()
+        if n > max_bytes:
+            raise BodyTooLarge()
         if not n:
             return {}
         try:
-            return json.loads(self.rfile.read(n).decode("utf-8"))
+            raw = self.rfile.read(n)
+            if len(raw) > max_bytes:
+                raise BodyTooLarge()
+            return json.loads(raw.decode("utf-8"))
+        except BodyTooLarge:
+            raise
         except Exception:
             return {}
 
@@ -3698,11 +3765,15 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- 账号 ----
     def _ip(self):
-        """隧道/反向代理会把真实 IP 放在 X-Forwarded-For 第一段。"""
+        """只有本机回环代理（cloudflared/nginx）传来的 X-Forwarded-For 才可信。
+        从局域网直接连进来的客户端不能靠自带头的值绕过限流。"""
+        peer = (self.client_address[0] if self.client_address else "")[:60]
+        if peer not in ("127.0.0.1", "::1"):
+            return peer
         xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-        if xff:
-            return xff[:60]
-        return (self.client_address[0] if self.client_address else "")[:60]
+        if not xff:
+            xff = (self.headers.get("CF-Connecting-IP") or "").strip()
+        return (xff or peer)[:60]
 
     def _csrf_ok(self):
         """挡跨站写请求：浏览器会带 Origin，只有跨站时才对不上。脚本调用不带 Origin，放行。"""
@@ -3826,8 +3897,16 @@ class Handler(BaseHTTPRequestHandler):
                               age_confirmed=1,
                               email=email, email_verified_at=now_str())
             if lab_id:
-                run(con, "UPDATE users SET lab_id=? WHERE id=?", (lab_id, uid))
-                run(con, "UPDATE invites SET used_by=?, used_at=? WHERE code=?", (uid, now_str(), invite_code))
+                cur = con.execute(
+                    "UPDATE invites SET used_by=?, used_at=? WHERE code=? AND used_by=0 AND revoked=0",
+                    (uid, now_str(), invite_code))
+                con.commit()
+                if cur.rowcount == 1:
+                    run(con, "UPDATE users SET lab_id=? WHERE id=?", (lab_id, uid))
+                else:
+                    # 并发注册时只有一个请求能消费邀请码，其余按个人空间处理。
+                    lab_id = 0
+                    inv_note = "邀请码刚被使用，已先创建个人空间"
             run(con, "DELETE FROM email_codes WHERE email=?", (email,))
             # 给个个人空间，别让新用户登录后看到空白
             pid = insert(con, "INSERT INTO projects(name,code,desc,owner_id,assigned_by,assigned_at,"
@@ -3854,11 +3933,33 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             con.close()
 
+    def _local_setup_ok(self):
+        """首次设置只接受本机直连：不是隧道/反代转来的，Host 也必须是本机。"""
+        ip = (self.client_address[0] if self.client_address else "")
+        if ip not in ("127.0.0.1", "::1"):
+            return False
+        if any(self.headers.get(h) for h in
+               ("CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP", "Forwarded")):
+            return False
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host.startswith("["):
+            host = host.split("]")[0] + "]"
+        else:
+            host = host.split(":")[0]
+        if host not in ("127.0.0.1", "localhost", "::1", "[::1]"):
+            return False
+        if SETUP_TOKEN:
+            got = (self.headers.get("X-Setup-Token") or "").strip()
+            if not hmac.compare_digest(got, SETUP_TOKEN):
+                return False
+        return True
+
     def _bootstrap_first_account(self, b):
         """仅限本机回环地址、仅在空库时创建第一个账号（安装器向导调用）。"""
-        ip = self.client_address[0] if self.client_address else ""
-        if ip not in ("127.0.0.1", "::1"):
-            return self._err("首次设置只允许在本机完成", 403)
+        if not self._local_setup_ok():
+            return self._err("首次设置只允许在本机直连完成；请在本机打开设置窗口，不要通过隧道或代理操作", 403)
+        if "application/json" not in (self.headers.get("Content-Type") or "").lower():
+            return self._err("首次设置只接受 JSON 请求", 415)
         role = str(b.get("role") or "student").strip()
         email = normalize_email(b.get("email") or "")
         name = str(b.get("name") or "").strip()
@@ -3906,7 +4007,12 @@ class Handler(BaseHTTPRequestHandler):
         con = db()
         try:
             u = user_by_login(con, login)
-            if not u or not check_pwd(u, pwd):
+            if not u:
+                # 与真实账号走同等成本的 PBKDF2，避免用响应时间枚举账号。
+                check_pwd({"salt": _DUMMY_SALT, "pwd_hash": _DUMMY_HASH}, pwd)
+                self._audit(con, "login", login, False)
+                return self._err("账号或密码不对", 401)
+            if not check_pwd(u, pwd):
                 self._audit(con, "login", login, False)
                 return self._err("账号或密码不对", 401)
             if not u["active"]:
@@ -4395,7 +4501,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p = urlparse(self.path).path
-        b = self._body()
+        if not self._csrf_ok():
+            return self._err("请求来源不对，刷新页面再试", 403)
+        anon_paths = ("/api/login", "/api/register", "/api/auth/email-code",
+                      "/api/auth/password-code", "/api/auth/password-reset",
+                      "/api/register/email", "/api/bootstrap")
+        try:
+            b = self._body(ANON_BODY_BYTES if p in anon_paths else MAX_BODY_BYTES)
+        except BodyTooLarge:
+            return self._err("请求体太大了", 413)
         if p == "/api/login":
             return self._login(b)
         if p == "/api/register":
@@ -4410,8 +4524,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._register_email(b)
         if p == "/api/bootstrap":
             return self._bootstrap_first_account(b)
-        if not self._csrf_ok():
-            return self._err("请求来源不对，刷新页面再试", 403)
         u, stop = self._auth(p)
         if stop:
             return
@@ -4472,8 +4584,13 @@ class Handler(BaseHTTPRequestHandler):
                 inviter = one(con, "SELECT lab_id FROM users WHERE id=?", (inv["created_by"],))
                 if not inviter or not inviter["lab_id"]:
                     return self._err("这个邀请码没有对应的课题组", 400)
+                cur = con.execute(
+                    "UPDATE invites SET used_by=?, used_at=? WHERE code=? AND used_by=0 AND revoked=0",
+                    (u["id"], now_str(), code))
+                con.commit()
+                if cur.rowcount != 1:
+                    return self._err("这个邀请码已经被使用了", 400)
                 run(con, "UPDATE users SET lab_id=? WHERE id=?", (inviter["lab_id"], u["id"]))
-                run(con, "UPDATE invites SET used_by=?, used_at=? WHERE code=?", (u["id"], now_str(), code))
                 return self._json({"ok": True, "lab_id": inviter["lab_id"]})
 
             if p == "/api/plan":
@@ -4599,9 +4716,12 @@ class Handler(BaseHTTPRequestHandler):
                     obase = str(b.get("ollama_base") or "").strip().rstrip("/")
                     if not obase.startswith("http"):
                         obase = "http://" + obase
+                    obase = safe_ai_base(obase, allow_loopback=True)
+                    if not obase:
+                        return self._err("Ollama 地址只能是本机回环地址（127.0.0.1/localhost）", 400)
                     try:
                         req = urllib.request.Request(obase + "/api/tags")
-                        with urllib.request.urlopen(req, timeout=8) as r:
+                        with _ai_open(req, 8) as r:
                             data = json.loads(r.read().decode("utf-8", "replace"))
                         names = [m.get("name") for m in (data.get("models") or []) if m.get("name")]
                     except Exception as e:
@@ -4612,15 +4732,17 @@ class Handler(BaseHTTPRequestHandler):
                     if not names:
                         return self._err("Ollama 装了但还没有模型，先执行 ollama pull qwen2.5:7b", 502)
                     return self._json({"models": sorted(names), "count": len(names)})
-                base = str(b.get("api_base") or "").strip().rstrip("/")
-                if not base.startswith("http"):
-                    return self._err("API 地址要以 http(s):// 开头")
+                base = safe_ai_base(str(b.get("api_base") or "").strip().rstrip("/"))
+                if not base:
+                    return self._err("API 地址必须是公网 http(s) 地址；本机/内网地址请使用 Ollama 模式", 400)
                 cfg = cfg_for(u["id"], con)
+                mine = load_user_ai(con, u["id"]) or {}
+                configured_base = str(mine.get("api_base") or cfg.get("api_base") or "").rstrip("/")
                 key = str(b.get("api_key") or "").strip()
-                if not key or "*" in key:          # 界面上显示的是打码值，用存下来的真 Key
-                    key = cfg.get("api_key") or ""
+                if not key or "*" in key:          # 界面上显示的是打码值，只有地址与已保存配置一致时才用存下来的真 Key
+                    key = (cfg.get("api_key") or "") if base.rstrip("/") == configured_base else ""
                 if not key:
-                    return self._err("先填 API Key 再扫描")
+                    return self._err("先填这个地址对应的 API Key 再扫描", 400)
                 try:
                     ids = list_models(base, key)
                 except AIError as e:
@@ -4637,6 +4759,10 @@ class Handler(BaseHTTPRequestHandler):
                 for k in ("mode", "api_base", "model", "ollama_base", "ollama_model"):
                     if k in b:
                         ai_fields[k] = str(b[k] or "").strip()
+                if ai_fields.get("api_base") and not safe_ai_base(ai_fields["api_base"]):
+                    return self._err("API 地址必须是公网 http(s) 地址；本机/内网地址请使用 Ollama 模式", 400)
+                if ai_fields.get("ollama_base") and not safe_ai_base(ai_fields["ollama_base"], allow_loopback=True):
+                    return self._err("Ollama 地址只能是本机回环地址（127.0.0.1/localhost）", 400)
                 if "api_key" in b or b.get("clear_key"):
                     k2 = str(b.get("api_key") or "").strip()
                     if k2 and "*" not in k2:
@@ -5219,9 +5345,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PATCH(self):
         p = urlparse(self.path).path
-        b = self._body()
         if not self._csrf_ok():
             return self._err("请求来源不对，刷新页面再试", 403)
+        try:
+            b = self._body()
+        except BodyTooLarge:
+            return self._err("请求体太大了", 413)
         u, stop = self._auth(p)
         if stop:
             return

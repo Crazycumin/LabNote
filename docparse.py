@@ -22,6 +22,7 @@
 import importlib
 import io
 import re
+import struct
 import sys
 import threading
 import time
@@ -31,6 +32,116 @@ import xml.etree.ElementTree as ET
 
 MAX_CHARS = 200_000          # 一篇文章的上限，够一份操作规程用
 MAX_PAGES = 60
+MAX_UNZIPPED_BYTES = 32 * 1024 * 1024   # 解压后上限：挡住 zip/Flate 炸弹
+MAX_PDF_OBJECTS = 20_000               # 不无限扫对象表
+MAX_CMAP_BYTES = 2 * 1024 * 1024       # ToUnicode CMap 上限
+MAX_IMAGE_PIXELS = 40_000_000          # OCR 前先按图片头校验像素数
+
+
+def _zip_read(z, name):
+    """按块读取 zip 条目并限制解压后总量；不直接 z.read() 一次性解压。"""
+    try:
+        info = z.getinfo(name)
+    except KeyError:
+        raise DocError("这个压缩包里没有 Word 正文，可能不是 Word 文档。")
+    if info.file_size > MAX_UNZIPPED_BYTES:
+        raise DocError("文档解压后太大，已拒绝处理。")
+    chunks, total = [], 0
+    try:
+        with z.open(info) as f:
+            while True:
+                chunk = f.read(64 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_UNZIPPED_BYTES:
+                    raise DocError("文档解压后太大，已拒绝处理。")
+                chunks.append(chunk)
+    except DocError:
+        raise
+    except Exception:
+        raise DocError("这个压缩包解压失败，可能已损坏。")
+    return b"".join(chunks)
+
+
+def _pdf_decompress(raw):
+    """带解压上限的 FlateDecode；超出上限返回空而不是继续分配。"""
+    for wbits in (15, -15):
+        try:
+            d = zlib.decompressobj(wbits)
+            out = d.decompress(raw, MAX_UNZIPPED_BYTES + 1)
+            if len(out) > MAX_UNZIPPED_BYTES or d.unconsumed_tail:
+                return b""
+            out += d.flush()
+            if len(out) > MAX_UNZIPPED_BYTES:
+                return b""
+            return out
+        except zlib.error:
+            continue
+    return b""
+
+
+def _image_pixels(data, kind):
+    """从图片头读宽高；读不出就返回 None，由调用方拒绝处理。"""
+    try:
+        if kind == "png" and len(data) >= 24:
+            return struct.unpack(">II", data[16:24])
+        if kind == "gif" and len(data) >= 10:
+            return struct.unpack("<HH", data[6:10])
+        if kind == "bmp" and len(data) >= 26:
+            return (abs(struct.unpack("<i", data[18:22])[0]),
+                    abs(struct.unpack("<i", data[22:26])[0]))
+        if kind == "webp" and len(data) >= 30:
+            if data[12:16] == b"VP8X":
+                w = 1 + int.from_bytes(data[24:27], "little")
+                h = 1 + int.from_bytes(data[27:30], "little")
+                return w, h
+            if data[12:16] == b"VP8 " and len(data) >= 30:
+                w = int.from_bytes(data[26:28], "little") & 0x3fff
+                h = int.from_bytes(data[28:30], "little") & 0x3fff
+                return w, h
+            if data[12:16] == b"VP8L" and len(data) >= 25:
+                b = int.from_bytes(data[21:25], "little")
+                return (b & 0x3fff) + 1, ((b >> 14) & 0x3fff) + 1
+        if kind == "jpeg":
+            i = 2
+            while i + 9 < len(data):
+                if data[i] != 0xFF:
+                    i += 1
+                    continue
+                marker = data[i + 1]
+                i += 2
+                if marker in (0xD8, 0xD9):
+                    continue
+                seglen = struct.unpack(">H", data[i:i + 2])[0]
+                if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                              0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                    h, w = struct.unpack(">HH", data[i + 3:i + 7])
+                    return w, h
+                i += max(seglen, 2)
+        if kind == "tiff" and len(data) >= 8:
+            endian = "<" if data[:2] == b"II" else ">"
+            off = struct.unpack(endian + "I", data[4:8])[0]
+            if off + 2 > len(data):
+                return None
+            n = struct.unpack(endian + "H", data[off:off + 2])[0]
+            w = h = None
+            for k in range(n):
+                p = off + 2 + k * 12
+                if p + 12 > len(data):
+                    break
+                tag, typ, cnt = struct.unpack(endian + "HHI", data[p:p + 8])
+                field = data[p + 8:p + 12]
+                val = struct.unpack(endian + "H", field[:2])[0] if typ == 3 else None
+                if tag == 256 and val:
+                    w = val
+                elif tag == 257 and val:
+                    h = val
+            if w and h:
+                return w, h
+    except Exception:
+        return None
+    return None
 
 
 class DocError(Exception):
@@ -136,8 +247,8 @@ def _docx_styles(z):
     所以必须查 styles.xml，不能只看 id。"""
     names = {}
     try:
-        root = ET.fromstring(z.read("word/styles.xml"))
-    except (KeyError, ET.ParseError):
+        root = ET.fromstring(_zip_read(z, "word/styles.xml"))
+    except (KeyError, ET.ParseError, DocError):
         return names
     for st in root.iter(W + "style"):
         sid = st.get(W + "styleId") or ""
@@ -149,7 +260,7 @@ def _docx_styles(z):
 def docx_text(data):
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
-        xml = z.read("word/document.xml")
+        xml = _zip_read(z, "word/document.xml")
     except zipfile.BadZipFile:
         raise DocError("这个文件不是有效的 .docx，可能在传输中损坏了。")
     except KeyError:
@@ -353,20 +464,31 @@ class PDF:
 
     # ---- 对象表 ----
     def _scan(self):
+        cursor = 0
+        count = 0
         for m in re.finditer(rb"(?<![0-9])(\d+)\s+(\d+)\s+obj\b", self.data):
+            if m.start() < cursor:
+                continue
+            if count >= MAX_PDF_OBJECTS:
+                break
             num = int(m.group(1))
             if num > 10_000_000:
                 continue
             start = m.end()
             end = self.data.find(b"endobj", start)
-            if end < 0 or end - start > 8_000_000:
+            if end < 0:
+                # 后面不会再有合法对象了；不要对每个 marker 重复扫到 EOF。
+                break
+            if end - start > 8_000_000:
                 continue
             body = self.data[start:end]
             if b" obj" in body[:200]:        # 说明匹配落在上一段正文里，不是真对象
                 continue
             self.raw[num] = body
+            count += 1
+            cursor = end + 6
         # PDF 1.5+ 会把对象压进对象流里（Word 导出的 PDF 常见）
-        for num in list(self.raw):
+        for num in list(self.raw)[:MAX_PDF_OBJECTS]:
             body = self.raw[num]
             if b"/ObjStm" in body[:600]:
                 try:
@@ -383,6 +505,7 @@ class PDF:
         if not raw:
             return
         n, first = int(n), int(first)
+        n = min(n, MAX_PDF_OBJECTS)
         nums = re.findall(rb"\d+", raw[:first])
         pairs = [(int(nums[i]), int(nums[i + 1]))
                  for i in range(0, min(len(nums) - 1, n * 2), 2)]
@@ -447,13 +570,7 @@ class PDF:
             k = body.find(b"endstream", j)
             raw = body[j:k if k > 0 else len(body)]
         if b"/FlateDecode" in body[:i]:
-            try:
-                return zlib.decompress(raw)
-            except zlib.error:
-                try:
-                    return zlib.decompressobj(-15).decompress(raw)
-                except zlib.error:
-                    return b""
+            return _pdf_decompress(raw)
         if b"/Filter" in body[:i]:
             return b""      # 其它滤镜（LZW/ASCII85…）暂不支持
         return raw
@@ -525,7 +642,7 @@ class PDF:
 
     @staticmethod
     def _cmap(raw):
-        txt = raw.decode("latin-1", "ignore")
+        txt = raw[:MAX_CMAP_BYTES].decode("latin-1", "ignore")
         out = {}
 
         def uni(h):
@@ -1012,9 +1129,15 @@ def _lines(items):
 
 def ocr_image(data):
     """图片字节 → (文本, 元信息)。没装引擎抛 DocError。"""
-    if image_kind(data) == "heic":
+    kind = image_kind(data)
+    if kind == "heic":
         raise DocError("iPhone 的 HEIC 图片读不了。请在相册里「存储为 JPEG」，"
                        "或者直接截图再传。")
+    dims = _image_pixels(data, kind)
+    if not dims or dims[0] <= 0 or dims[1] <= 0:
+        raise DocError("读不出这张图片的尺寸，已拒绝处理；请换 JPEG/PNG。")
+    if dims[0] * dims[1] > MAX_IMAGE_PIXELS:
+        raise DocError("图片像素太大（%d×%d），请压缩或缩小后再传。" % dims)
     engine = _engine()
     t0 = time.time()
     try:

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -34,9 +35,9 @@ namespace LabNoteLauncher
 
     class LauncherApp
     {
-        const string BaseUrl = "http://127.0.0.1:8765";
         readonly string root;
         readonly bool demoMode;
+        string baseUrl;
         Process server;
         NotifyIcon tray;
 
@@ -49,6 +50,8 @@ namespace LabNoteLauncher
         public void Run()
         {
             Trace("run start");
+            // 每次启动使用随机回环端口，避免本机其他进程抢先占用固定 8765 冒充服务。
+            baseUrl = "http://127.0.0.1:" + PickFreePort();
             bool needsSetup;
             bool running = CheckStatus(out needsSetup);
             Trace("status running=" + running + " needs=" + needsSetup);
@@ -81,8 +84,17 @@ namespace LabNoteLauncher
 
         bool ShowSetup()
         {
-            using (SetupForm f = new SetupForm(BaseUrl))
+            using (SetupForm f = new SetupForm(baseUrl))
                 return f.ShowDialog() == DialogResult.OK;
+        }
+
+        static int PickFreePort()
+        {
+            TcpListener l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            int port = ((IPEndPoint)l.LocalEndpoint).Port;
+            l.Stop();
+            return port;
         }
 
         string LogPath
@@ -120,16 +132,19 @@ namespace LabNoteLauncher
             if (!File.Exists(python)) throw new FileNotFoundException("缺少 python.exe", python);
             Directory.CreateDirectory(Path.Combine(root, "data"));
             ProcessStartInfo psi;
+            int port = new Uri(baseUrl).Port;
             if (demoMode)
             {
                 string demoDb = Path.Combine(root, "data", "demo.db");
                 bool hasDemo = File.Exists(demoDb);
-                psi = new ProcessStartInfo(python, hasDemo ? "app.py" : "app.py --demo");
+                psi = new ProcessStartInfo(python,
+                    (hasDemo ? "app.py" : "app.py --demo") + " --port " + port);
                 psi.EnvironmentVariables["LABNOTE_DB"] = demoDb;
+                psi.EnvironmentVariables["LABNOTE_DEMO_MODE"] = "1";
             }
             else
             {
-                psi = new ProcessStartInfo(python, "app.py");
+                psi = new ProcessStartInfo(python, "app.py --port " + port);
             }
             psi.WorkingDirectory = root;
             psi.UseShellExecute = false;
@@ -169,7 +184,7 @@ namespace LabNoteLauncher
             needsSetup = false;
             try
             {
-                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(BaseUrl + "/api/bootstrap/status");
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(baseUrl + "/api/bootstrap/status");
                 req.Proxy = null;
                 req.Timeout = 1500;
                 req.ReadWriteTimeout = 1500;
@@ -192,19 +207,19 @@ namespace LabNoteLauncher
                 // 交给普通权限的 Explorer 打开，避免浏览器继承管理员令牌。
                 if (IsElevated())
                 {
-                    Process.Start(new ProcessStartInfo("explorer.exe", "\"" + BaseUrl + "/\"")
+                    Process.Start(new ProcessStartInfo("explorer.exe", "\"" + baseUrl + "/\"")
                     {
                         UseShellExecute = true
                     });
                 }
                 else
                 {
-                    Process.Start(BaseUrl + "/");
+                    Process.Start(baseUrl + "/");
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show("浏览器打开失败，请手动访问 " + BaseUrl + "\n" + ex.Message,
+                MessageBox.Show("浏览器打开失败，请手动访问 " + baseUrl + "\n" + ex.Message,
                     "LabNote", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
@@ -418,8 +433,13 @@ namespace LabNoteLauncher
                 try
                 {
                     using (StreamReader sr = new StreamReader(ex.Response.GetResponseStream(), Encoding.UTF8))
-                        msg = sr.ReadToEnd();
-                    Match m = Regex.Match(msg, "\"error\"\\s*:\\s*\"((?:\\\\.|[^\"])*)\"");
+                    {
+                        char[] buf = new char[4096];
+                        int n = sr.Read(buf, 0, buf.Length);
+                        msg = new string(buf, 0, Math.Max(n, 0));
+                    }
+                    Match m = Regex.Match(msg, "\"error\"\\s*:\\s*\"((?:\\\\.|[^\"])*)\"",
+                        RegexOptions.None, TimeSpan.FromMilliseconds(100));
                     if (m.Success) msg = m.Groups[1].Value.Replace("\\\"", "\"").Replace("\\\\", "\\");
                 }
                 catch { }

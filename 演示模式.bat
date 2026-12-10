@@ -20,6 +20,7 @@ echo.
 
 if not exist "data" mkdir "data"
 set "LABNOTE_DB=%~dp0data\demo.db"
+set "LABNOTE_DEMO_MODE=1"
 
 if exist "data\demo.db" (
   python app.py
