@@ -4,10 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="cache-control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="pragma" content="no-cache">
+  <meta http-equiv="expires" content="0">
   <title>LabNote 在线演示</title>
   <!-- 临时隧道地址变化时，更新下面三处 URL：preconnect、refresh、备用链接。 -->
   <link rel="preconnect" href="https://establishing-headers-biggest-roll.trycloudflare.com" crossorigin>
   <meta http-equiv="refresh" content="0; url=https://establishing-headers-biggest-roll.trycloudflare.com">
+  <script>
+    const refresh = document.querySelector('meta[http-equiv="refresh"]');
+    if (refresh) location.replace(refresh.content.replace(/^0;\s*url=/i, ''));
+  </script>
   <style>
     body { margin: 0; padding: 48px 20px; font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; color: #18302d; background: #f5f9f8; text-align: center; }
     p { margin: 0 0 14px; font-size: 15px; line-height: 1.7; }
